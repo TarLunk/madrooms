@@ -1,82 +1,45 @@
-import { isRealDate, isRoomId, normalizeTitle, parseTime } from "../../domain/booking";
-import type {
-  ApiFailure,
-  Booking,
-  BookingInput,
-  Schedule,
-} from "./client";
+import { isRealDate, normalizeTitle, parseTime } from "../../domain/booking";
+import type { ApiFailure, Booking, BookingWrite } from "./client";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function readBooking(value: unknown): Booking | null {
+function readTitle(value: unknown): string | undefined | null {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") return null;
+  return normalizeTitle(value) ?? undefined;
+}
+
+export function parseBookingWrite(value: unknown): BookingWrite | null {
   if (!isRecord(value)) return null;
-  if (typeof value.id !== "string") return null;
-  if (typeof value.roomId !== "string" || !isRoomId(value.roomId)) return null;
   if (typeof value.date !== "string" || !isRealDate(value.date)) return null;
   if (typeof value.start !== "string" || parseTime(value.start) === null) return null;
   if (typeof value.end !== "string" || parseTime(value.end) === null) return null;
-  if (value.title !== null && typeof value.title !== "string") return null;
-  if (value.ownerId !== "self" && value.ownerId !== "other") return null;
-  return {
-    id: value.id,
-    roomId: value.roomId,
-    date: value.date,
-    start: value.start,
-    end: value.end,
-    title: value.title,
-    ownerId: value.ownerId,
-  };
-}
-
-export function parseBookingInput(value: unknown): BookingInput | null {
-  if (!isRecord(value)) return null;
-  if (typeof value.roomId !== "string" || !isRoomId(value.roomId)) return null;
-  if (typeof value.date !== "string" || !isRealDate(value.date)) return null;
-  if (typeof value.start !== "string" || parseTime(value.start) === null) return null;
-  if (typeof value.end !== "string" || parseTime(value.end) === null) return null;
-  if (
-    value.title !== undefined &&
-    value.title !== null &&
-    typeof value.title !== "string"
-  ) {
-    return null;
-  }
-  return {
-    roomId: value.roomId,
-    date: value.date,
-    start: value.start,
-    end: value.end,
-    title: normalizeTitle(
-      typeof value.title === "string" || value.title == null ? value.title : null,
-    ),
-  };
-}
-
-export function parseSchedule(value: unknown): Schedule | null {
-  if (!isRecord(value) || value.currentEmployeeId !== "self") return null;
-  if (typeof value.date !== "string" || !isRealDate(value.date)) return null;
-  if (!Array.isArray(value.rooms)) return null;
-  const rooms = [];
-  for (const room of value.rooms) {
-    if (!isRecord(room) || typeof room.id !== "string" || !isRoomId(room.id)) {
-      return null;
-    }
-    if (typeof room.name !== "string" || !Array.isArray(room.bookings)) return null;
-    const bookings = [];
-    for (const booking of room.bookings) {
-      const parsed = readBooking(booking);
-      if (!parsed) return null;
-      bookings.push(parsed);
-    }
-    rooms.push({ id: room.id, name: room.name, bookings });
-  }
-  return { date: value.date, currentEmployeeId: "self", rooms };
+  const title = readTitle(value.title);
+  if (title === null) return null;
+  return title === undefined
+    ? { date: value.date, start: value.start, end: value.end }
+    : { date: value.date, start: value.start, end: value.end, title };
 }
 
 export function parseBooking(value: unknown): Booking | null {
-  return readBooking(value);
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== "string" || value.id.length === 0) return null;
+  const written = parseBookingWrite(value);
+  if (!written) return null;
+  return written.title === undefined ? { id: value.id, ...written } : { id: value.id, ...written };
+}
+
+export function parseBookings(value: unknown): Booking[] | null {
+  if (!Array.isArray(value)) return null;
+  const bookings: Booking[] = [];
+  for (const item of value) {
+    const parsed = parseBooking(item);
+    if (!parsed) return null;
+    bookings.push(parsed);
+  }
+  return bookings;
 }
 
 export function parseFailure(value: unknown): ApiFailure {
@@ -101,16 +64,16 @@ export function parseFailure(value: unknown): ApiFailure {
   }
   if (
     error.code === "conflict" &&
-    typeof error.roomId === "string" &&
-    isRoomId(error.roomId) &&
-    typeof error.roomName === "string" &&
+    typeof error.date === "string" &&
+    isRealDate(error.date) &&
     typeof error.start === "string" &&
-    typeof error.end === "string"
+    parseTime(error.start) !== null &&
+    typeof error.end === "string" &&
+    parseTime(error.end) !== null
   ) {
     return {
       code: "conflict",
-      roomId: error.roomId,
-      roomName: error.roomName,
+      date: error.date,
       start: error.start,
       end: error.end,
     };

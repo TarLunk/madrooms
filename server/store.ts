@@ -1,25 +1,28 @@
 import {
   addDays,
   checkInterval,
+  intervalsOverlap,
   isRealDate,
   localDate,
-  type CheckedInterval,
+  normalizeTitle,
+  type EmployeeId,
   type RoomId,
 } from "../domain/booking";
-import type { ApiResult, Booking, BookingInput, Schedule } from "../lib/api/client";
+import type { ApiFailure, ApiResult, Booking, BookingWrite } from "../lib/api/client";
 
-const ROOMS: { id: RoomId; name: string }[] = [
-  { id: "alpha", name: "Альфа" },
-  { id: "beta", name: "Бета" },
-];
+type Stored = {
+  id: string;
+  roomId: RoomId | null;
+  date: string;
+  start: string;
+  end: string;
+  title: string | null;
+  ownerId: EmployeeId;
+};
 
 let clock: () => Date = () => new Date();
-let bookings: Booking[] = [];
+let bookings: Stored[] = [];
 let nextId = 1;
-
-function roomName(roomId: RoomId): string {
-  return ROOMS.find((room) => room.id === roomId)?.name ?? roomId;
-}
 
 export function setClock(next: () => Date) {
   clock = next;
@@ -53,67 +56,129 @@ export function resetStore() {
 
 resetStore();
 
-function accept(
-  input: BookingInput,
-  ignoreId?: string,
-): ApiResult<Booking> | { ok: true; value: CheckedInterval } {
-  const checked = checkInterval(input, clock(), bookings, ignoreId);
-  if (checked.ok) return checked;
-  if (checked.reason === "overlap") {
-    return {
-      ok: false,
-      error: {
-        code: "conflict",
-        roomId: input.roomId,
-        roomName: roomName(input.roomId),
-        start: input.start,
-        end: input.end,
-      },
-    };
-  }
-  return { ok: false, error: { code: "validation", reason: checked.reason } };
+export function storedFacts(
+  id: string,
+): { ownerId: EmployeeId; roomId: RoomId | null } | null {
+  const booking = bookings.find((item) => item.id === id);
+  if (!booking) return null;
+  return { ownerId: booking.ownerId, roomId: booking.roomId };
 }
 
-export function getSchedule(date: string): ApiResult<Schedule> {
+function publish(booking: Stored): Booking {
+  const published: Booking = {
+    id: booking.id,
+    date: booking.date,
+    start: booking.start,
+    end: booking.end,
+  };
+  if (booking.title) published.title = booking.title;
+  return published;
+}
+
+function conflict(input: BookingWrite): { ok: false; error: ApiFailure } {
+  return {
+    ok: false,
+    error: {
+      code: "conflict",
+      date: input.date,
+      start: input.start,
+      end: input.end,
+    },
+  };
+}
+
+function accept(
+  input: BookingWrite,
+  roomId: RoomId | null,
+  ignoreId?: string,
+): { ok: false; error: ApiFailure } | { ok: true; title: string | null } {
+  const sameRoom = bookings.flatMap((booking) => {
+    if (roomId === null || booking.id === ignoreId) return [];
+    if (booking.roomId !== roomId && booking.roomId !== null) return [];
+    return [
+      {
+        id: booking.id,
+        roomId,
+        date: booking.date,
+        start: booking.start,
+        end: booking.end,
+      },
+    ];
+  });
+  const checked = checkInterval(
+    {
+      // Проверка времени требует идентификатор комнаты. Если комнаты нет, alpha не сохраняется.
+      roomId: roomId ?? "alpha",
+      date: input.date,
+      start: input.start,
+      end: input.end,
+      title: input.title,
+    },
+    clock(),
+    sameRoom,
+    ignoreId,
+  );
+  if (!checked.ok) {
+    if (checked.reason === "overlap") return conflict(input);
+    return { ok: false, error: { code: "validation", reason: checked.reason } };
+  }
+  if (roomId === null) {
+    const clash = bookings.some(
+      (booking) =>
+        booking.id !== ignoreId &&
+        booking.date === input.date &&
+        intervalsOverlap(input.start, input.end, booking.start, booking.end),
+    );
+    if (clash) return conflict(input);
+  }
+  return { ok: true, title: normalizeTitle(input.title) };
+}
+
+export function listBookings(date: string): ApiResult<Booking[]> {
   if (!isRealDate(date)) {
     return { ok: false, error: { code: "validation", reason: "malformed" } };
   }
   return {
     ok: true,
-    value: {
-      date,
-      currentEmployeeId: "self",
-      rooms: ROOMS.map((room) => ({
-        ...room,
-        bookings: bookings
-          .filter((booking) => booking.roomId === room.id && booking.date === date)
-          .sort((a, b) => a.start.localeCompare(b.start)),
-      })),
-    },
+    value: bookings
+      .filter((booking) => booking.date === date)
+      .sort((left, right) => left.start.localeCompare(right.start))
+      .map(publish),
   };
 }
 
-export function createBooking(input: BookingInput): ApiResult<Booking> {
-  const checked = accept(input);
+export function createBooking(input: BookingWrite, roomId?: RoomId): ApiResult<Booking> {
+  const checked = accept(input, roomId ?? null);
   if (!checked.ok) return checked;
-  const booking: Booking = {
+  const booking: Stored = {
     id: `b${nextId++}`,
+    roomId: roomId ?? null,
     ownerId: "self",
-    ...checked.value,
+    date: input.date,
+    start: input.start,
+    end: input.end,
+    title: checked.title,
   };
   bookings = [...bookings, booking];
-  return { ok: true, value: booking };
+  return { ok: true, value: publish(booking) };
 }
 
-export function updateBooking(id: string, input: BookingInput): ApiResult<Booking> {
+export function updateBooking(id: string, input: BookingWrite): ApiResult<Booking> {
   const current = bookings.find((booking) => booking.id === id);
   if (!current) return { ok: false, error: { code: "not_found" } };
   if (current.ownerId !== "self") return { ok: false, error: { code: "forbidden" } };
-  const checked = accept(input, id);
+  const checked = accept(input, current.roomId, id);
   if (!checked.ok) return checked;
-  const booking: Booking = { ...current, ...checked.value, ownerId: "self" };
+  const booking: Stored = {
+    ...current,
+    date: input.date,
+    start: input.start,
+    end: input.end,
+    title: checked.title,
+    ownerId: "self",
+  };
   bookings = bookings.map((item) => (item.id === id ? booking : item));
-  return { ok: true, value: booking };
+  return { ok: true, value: publish(booking) };
 }
 
 export function deleteBooking(id: string): ApiResult<{ ok: true }> {

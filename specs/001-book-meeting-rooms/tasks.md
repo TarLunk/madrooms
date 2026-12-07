@@ -10,7 +10,7 @@ description: "Task list for meeting-room booking"
 
 **Tests**: Автотесты включены, потому что конституция требует покрытие граничных случаев чистой логики. Это не TDD по запросу спецификации. Где задача помечена как тест, её пишут раньше реализации того же модуля, и она падает, пока модуля нет.
 
-**Organization**: Задачи сгруппированы по пользовательским историям. Отмеченные пункты уже есть в дереве и совпадают с текущим планом. Неотмеченные — новая компоновка: календарь, «Мои брони», таймлайн и окно брони.
+**Organization**: Задачи сгруппированы по пользовательским историям. Отмеченные пункты уже есть в дереве. Неотмеченные переводят HTTP на контракт из plan.md: `GET /api/bookings?date=`, `POST`, `PATCH`, `DELETE` и тип `Booking`.
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -145,13 +145,39 @@ description: "Task list for meeting-room booking"
 
 ---
 
-## Phase 8: Polish & Cross-Cutting Concerns
+## Phase 8: Контракт HTTP
+
+**Purpose**: Граница HTTP совпадает с разделом «Контракт» в plan.md и с `contracts/booking-api.md`. Отдельного `GET /api/schedule` нет. Экран по `contracts/screen.md` не переверстывается.
+
+**Independent Test**: `GET /api/bookings?date=YYYY-MM-DD` читает дату из `request.nextUrl`, не кэшируется и возвращает брони только этой даты. `POST /api/bookings` создаёт одну бронь, `PATCH /api/bookings/:id` меняет её, `DELETE /api/bookings/:id` удаляет. В теле `POST` и `PATCH` нет `id`. Пустая строка и строка из пробелов не становятся названием.
+
+### Tests for the contract
+
+- [X] T039 [P] Переписать падающие проверки в `lib/api/parse.test.ts`: тело без `id` — это `date`, `start`, `end` и необязательный `title`; пустое и пробельное название не сохраняется; `conflict` содержит `date`, `start`, `end`
+- [X] T040 [P] Дописать падающую проверку чтения даты в `server/store.test.ts`: в списке только брони этой даты, новая запись получает `data-model.md` `Бронь.ownerId` равный `self`, пересечение считается внутри одной `data-model.md` `Бронь.roomId` и одной `data-model.md` `Бронь.date`
+
+### Implementation for the contract
+
+- [X] T041 Заменить `Booking` и `BookingApi` в `lib/api/client.ts` на контракт: `getBookings(date)`, `createBooking`, `updateBooking`, `deleteBooking`. В JSON брони только `id`, `date`, `start`, `end` и необязательный `title`. `id` назначает сервер и в тело не входит
+- [X] T042 Привести разбор в `lib/api/parse.ts` к T041 для полей `data-model.md` `Бронь.date`, `Бронь.start`, `Бронь.end` и `Бронь.title`. Крайние пробелы названия снимать. Ошибку `conflict` читать как `date`, `start`, `end` из `contracts/booking-api.md`
+- [X] T043 В `server/store.ts` заменить чтение дня списком броней даты. Запись хранит `data-model.md` `Бронь.id`, `Бронь.roomId`, `Бронь.ownerId`, `Бронь.date`, `Бронь.start`, `Бронь.end` и `Бронь.title`. В ответ сериализовать только контрактный `Booking`. Пересечение и `forbidden` по-прежнему смотрят `Бронь.roomId` и `Бронь.ownerId`. Новая бронь принадлежит `data-model.md` `Сотрудник.id` `self`. При `PATCH` оставлять уже записанный `Бронь.roomId`. При `POST` `createBooking` по-прежнему принимает `Бронь.roomId` аргументом хранилища: тело контракта его не содержит, обработчик сам комнату не подставляет
+- [X] T044 Принять `GET` с `date` и `POST` в `app/api/bookings/route.ts`. `GET` читает `request.nextUrl` и не оборачивается в `use cache`. Удалить `app/api/schedule/route.ts`
+- [X] T045 [P] Отдавать из `PATCH` и `DELETE` в `app/api/bookings/[id]/route.ts` контрактный `Booking` и `{ "ok": true }`. Контекст остаётся `RouteContext<'/api/bookings/[id]'>`, `params` — `Promise`
+- [X] T046 Заменить `getSchedule` на `getBookings` в `lib/api/http-client.ts`
+- [X] T047 Перевести загрузку дня в `components/schedule-screen.tsx` и `components/schedule-state.ts` на `getBookings`. Колонки оставить по `data-model.md` `Комната.id` и `Комната.name`: справочник комнат экран берёт не из брони. Блок на шкале показывает `data-model.md` `Бронь.start`, `Бронь.end` и `Бронь.title`. Черновик окна держит выбранную комнату локально и не кладёт её в JSON. Свою и чужую бронь различать текстом по `data-model.md` `Бронь.ownerId` экран может только для броней, открытых в этом сеансе: после `GET` владельца в ответе нет, чужая бронь на редактирование не открывается
+
+**Checkpoint**: `pnpm test` зелёный, `/api/schedule` отсутствует, день экрана приходит из `GET /api/bookings?date=`
+
+---
+
+## Phase 9: Polish & Cross-Cutting Concerns
 
 **Purpose**: Сверка токенов после новой вёрстки и полный прогон quickstart
 
 - [X] T036 [P] Сверить `app/globals.css` с `ready.so-DESIGN.md` после таймлайна и окна: не добавлять цвета, размеры, отступы и радиусы вне этого файла
 - [X] T037 [P] Включить `pnpm test` в `.github/workflows/ci.yml`
 - [X] T038 Пройти команды и браузерные сценарии из `specs/001-book-meeting-rooms/quickstart.md`, включая ширину 360px
+- [X] T048 Привести сценарии `specs/001-book-meeting-rooms/quickstart.md` к четырём комнатам, `GET /api/bookings?date=` и `contracts/screen.md`, затем пройти их, включая ширину 360px
 
 ---
 
@@ -162,7 +188,8 @@ description: "Task list for meeting-room booking"
 - **Setup (Phase 1)**: сразу
 - **Foundational (Phase 2)**: после Setup. Блокирует все истории
 - **User Stories (Phase 3–7)**: после Phase 2. Общие файлы `components/schedule-screen.tsx`, `components/schedule-state.ts`, `components/copy.ts` меняются по порядку историй
-- **Polish (Phase 8)**: после нужных историй
+- **Контракт HTTP (Phase 8)**: после историй. Меняет границу, на которой уже стоят US1–US5
+- **Polish (Phase 9)**: после контракта HTTP
 
 ### User Story Dependencies
 
@@ -190,7 +217,9 @@ description: "Task list for meeting-room booking"
 - T029 и T030 параллельны после T028
 - T033 и T034 параллельны после T032
 - T036 и T037 параллельны
-- T018, T024, T027, T031 и T035 не параллельны: они правят `components/schedule-screen.tsx`
+- T039 и T040 параллельны
+- T045 параллельна T044: разные файлы маршрутов, обе после T043
+- T018, T024, T027, T031, T035 и T047 не параллельны: они правят `components/schedule-screen.tsx`
 
 ---
 
@@ -199,7 +228,7 @@ description: "Task list for meeting-room booking"
 ```bash
 # После Phase 2, разные файлы:
 # T014 components/copy.ts
-# T016 app/api/schedule/route.ts
+# T016 app/api/schedule/route.ts — сделано; Phase 8 заменяет этот маршрут на app/api/bookings/route.ts
 # T017 lib/api/http-client.ts
 
 # T015 components/schedule-state.ts ждёт T013
@@ -223,7 +252,8 @@ description: "Task list for meeting-room booking"
 3. Конфликт при сохранении
 4. Правка своей брони с таймлайна
 5. Отмена с подтверждением
-6. Phase 8: quickstart
+6. Phase 8: `GET /api/bookings?date=` и тип `Booking` без отдельного `/api/schedule`
+7. Phase 9: quickstart по текущему экрану и контракту
 
 ### Parallel Team Strategy
 
@@ -237,4 +267,5 @@ description: "Task list for meeting-room booking"
 - Метка `[USn]` только у задач историй
 - Компоновка экрана берётся из `contracts/screen.md`, токены — из `ready.so-DESIGN.md`
 - Новые пакеты, включая библиотеку таймлайна, не добавлять
-- Отмеченные задачи уже реализованы прежней версией экрана. Неотмеченные заменяют одноколоночную форму календарём, таймлайном и окном
+- T001–T048 выполнены. T039–T048 перевели границу на контракт `Booking`
+- В JSON брони только поля контракта. `data-model.md` `Бронь.roomId` и `Бронь.ownerId` остаются внутри `server/store.ts`

@@ -1,5 +1,5 @@
 import { deleteBooking, updateBooking } from "../../../../server/store";
-import { parseBookingInput } from "../../../../lib/api/parse";
+import { parseBookingWrite } from "../../../../lib/api/parse";
 
 function statusFor(code: string): number {
   if (code === "conflict") return 409;
@@ -15,7 +15,7 @@ export async function PATCH(
 ) {
   const { id } = await ctx.params;
   const body: unknown = await request.json().catch(() => null);
-  const input = parseBookingInput(body);
+  const input = parseBookingWrite(body);
   if (!input) {
     return Response.json(
       { error: { code: "validation", reason: "malformed" } },

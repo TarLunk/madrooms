@@ -1,5 +1,5 @@
 import type { EmployeeId, RoomId } from "../domain/booking";
-import type { Booking, RoomSchedule } from "../lib/api/client";
+import type { Booking } from "../lib/api/client";
 
 export type Draft = {
   roomId: RoomId;
@@ -9,18 +9,32 @@ export type Draft = {
   title: string;
 };
 
+export type ShownBooking = Booking & { own: boolean };
+
+export type RoomSource = {
+  id: RoomId;
+  name: string;
+  bookings: ShownBooking[];
+};
+
 export type RoomRow =
   | { status: "empty"; roomId: RoomId; name: string }
-  | { status: "occupied"; roomId: RoomId; name: string; bookings: Booking[] };
+  | { status: "occupied"; roomId: RoomId; name: string; bookings: ShownBooking[] };
 
 export type MineView =
   | { status: "empty" }
-  | { status: "ready"; bookings: Booking[] };
+  | { status: "ready"; bookings: ShownBooking[] };
 
 export type ScheduleView =
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "ready"; rooms: RoomRow[]; mine: MineView };
+  | {
+      status: "ready";
+      date: string;
+      rooms: RoomRow[];
+      loose: ShownBooking[];
+      mine: MineView;
+    };
 
 export type WindowView =
   | { status: "closed" }
@@ -42,7 +56,7 @@ export type ScreenModel = {
 
 export type ScreenEvent =
   | { type: "load" }
-  | { type: "loaded"; rooms: RoomSchedule[] }
+  | { type: "loaded"; date: string; rooms: RoomSource[]; loose: ShownBooking[] }
   | { type: "load-failed"; message: string }
   | { type: "submit" }
   | { type: "conflict"; roomName: string; start: string; end: string }
@@ -66,7 +80,7 @@ export function initialModel(draft: Draft): ScreenModel {
   };
 }
 
-function roomRows(rooms: RoomSchedule[]): RoomRow[] {
+function roomRows(rooms: RoomSource[]): RoomRow[] {
   return rooms.map((room) =>
     room.bookings.length === 0
       ? { status: "empty", roomId: room.id, name: room.name }
@@ -79,10 +93,10 @@ function roomRows(rooms: RoomSchedule[]): RoomRow[] {
   );
 }
 
-function mineView(rooms: RoomSchedule[]): MineView {
+function mineView(rooms: RoomSource[]): MineView {
   const bookings = rooms
     .flatMap((room) => room.bookings)
-    .filter((booking) => booking.ownerId === "self")
+    .filter((booking) => booking.own)
     .sort((left, right) => left.start.localeCompare(right.start));
   return bookings.length === 0
     ? { status: "empty" }
@@ -106,7 +120,9 @@ export function reduce(model: ScreenModel, event: ScreenEvent): ScreenModel {
         ...model,
         schedule: {
           status: "ready",
+          date: event.date,
           rooms: roomRows(event.rooms),
+          loose: event.loose,
           mine: mineView(event.rooms),
         },
       };

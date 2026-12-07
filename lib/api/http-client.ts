@@ -1,5 +1,5 @@
-import type { ApiResult, BookingApi, BookingInput } from "./client";
-import { parseBooking, parseFailure, parseSchedule } from "./parse";
+import type { ApiResult, BookingApi, BookingWrite } from "./client";
+import { parseBooking, parseBookings, parseFailure } from "./parse";
 
 async function request<T>(
   url: string,
@@ -25,21 +25,21 @@ async function request<T>(
 }
 
 export const httpBookingApi: BookingApi = {
-  getSchedule(date) {
+  getBookings(date) {
     return request(
-      `/api/schedule?date=${encodeURIComponent(date)}`,
+      `/api/bookings?date=${encodeURIComponent(date)}`,
       undefined,
-      parseSchedule,
+      parseBookings,
     );
   },
-  createBooking(input: BookingInput) {
+  createBooking(input: BookingWrite) {
     return request(
       "/api/bookings",
       { method: "POST", body: JSON.stringify(input) },
       parseBooking,
     );
   },
-  updateBooking(id, input: BookingInput) {
+  updateBooking(id, input: BookingWrite) {
     return request(
       `/api/bookings/${encodeURIComponent(id)}`,
       { method: "PATCH", body: JSON.stringify(input) },

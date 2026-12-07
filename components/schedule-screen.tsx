@@ -1,43 +1,42 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import {
+  AXIS_END,
   AXIS_START,
+  DAY_END,
+  DAY_START,
   addDays,
   addMinutes,
   axisPercent,
   checkInterval,
   currentMinute,
   formatMinute,
-  freeIntervals,
   intervalsOverlap,
-  isFreeAtMinute,
   isRealDate,
-  isRoomId,
   parseTime,
   localDate,
   type RoomId,
 } from "../domain/booking";
 import { monthWeeks } from "../domain/month";
-import type { Booking, BookingApi, Schedule } from "../lib/api/client";
+import type { Booking, BookingApi } from "../lib/api/client";
 import {
   confirmMessage,
   conflictMessage,
   copy,
   deleteError,
-  freeNow,
   freePhrase,
-  freeRooms,
   saveError,
-  slotLabel,
 } from "./copy";
+import { Spinner } from "./spinner";
 import {
-  canOpenBooking,
   initialModel,
   reduce,
   type Draft,
   type ScheduleView,
   type ScreenModel,
+  type ShownBooking,
   type WindowView,
 } from "./schedule-state";
 
@@ -45,6 +44,7 @@ type Props = {
   api: BookingApi;
   today: string;
   now: string;
+  date: string;
 };
 
 type Cursor = { year: number; month: number };
@@ -92,6 +92,8 @@ const MONTH_NAME = [
 const FALLBACK_ROOMS: { id: RoomId; name: string }[] = [
   { id: "alpha", name: "Альфа" },
   { id: "beta", name: "Бета" },
+  { id: "gamma", name: "Гамма" },
+  { id: "delta", name: "Дельта" },
 ];
 
 function parseDate(value: string): { year: number; month: number; day: number } | null {
@@ -114,11 +116,10 @@ function dayHeading(value: string): string {
   return `${titled}, ${parts.day} ${MONTH_GENITIVE[parts.month - 1]}`;
 }
 
-function cellLabel(date: string, inMonth: boolean): string {
+function cellLabel(date: string): string {
   const parts = parseDate(date);
   if (!parts) return date;
-  if (inMonth) return String(parts.day);
-  return `${parts.day}.${String(parts.month).padStart(2, "0")}`;
+  return String(parts.day);
 }
 
 function shiftCursor(cursor: Cursor, delta: number): Cursor {
@@ -130,20 +131,27 @@ function editingId(window: WindowView): string | null {
   return window.status === "edit" ? window.bookingId : null;
 }
 
+type KnownRoom = { roomId: RoomId };
+type DayList = { date: string; bookings: Booking[] };
+
 function occupancyOf(
   draft: Draft,
   viewDate: string,
   schedule: ScheduleView,
-  extra: Schedule | null,
+  extra: DayList | null,
+  known: Record<string, KnownRoom>,
 ): Booking[] | null {
   if (draft.date === viewDate) {
-    if (schedule.status !== "ready") return null;
+    if (schedule.status !== "ready" || schedule.date !== viewDate) return null;
     const row = schedule.rooms.find((room) => room.roomId === draft.roomId);
-    if (!row || row.status === "empty") return [];
-    return row.bookings;
+    const inRoom = !row || row.status === "empty" ? [] : row.bookings;
+    return [...inRoom, ...schedule.loose];
   }
   if (!extra || extra.date !== draft.date) return null;
-  return extra.rooms.find((room) => room.id === draft.roomId)?.bookings ?? [];
+  return extra.bookings.filter((booking) => {
+    const place = known[booking.id];
+    return !place || place.roomId === draft.roomId;
+  });
 }
 
 function overlapsList(
@@ -160,14 +168,14 @@ function overlapsList(
   );
 }
 
-function findBooking(schedule: ScheduleView, id: string): Booking | null {
+function findBooking(schedule: ScheduleView, id: string): ShownBooking | null {
   if (schedule.status !== "ready") return null;
   for (const room of schedule.rooms) {
     if (room.status !== "occupied") continue;
     const found = room.bookings.find((item) => item.id === id);
     if (found) return found;
   }
-  return null;
+  return schedule.loose.find((item) => item.id === id) ?? null;
 }
 
 function roomChoices(schedule: ScheduleView): { id: RoomId; name: string }[] {
@@ -175,31 +183,349 @@ function roomChoices(schedule: ScheduleView): { id: RoomId; name: string }[] {
   return schedule.rooms.map((room) => ({ id: room.roomId, name: room.name }));
 }
 
+function placeBookings(
+  bookings: Booking[],
+  known: Record<string, KnownRoom>,
+): {
+  rooms: { id: RoomId; name: string; bookings: ShownBooking[] }[];
+  loose: ShownBooking[];
+} {
+  const grouped = new Map<RoomId, ShownBooking[]>(
+    FALLBACK_ROOMS.map((room) => [room.id, []]),
+  );
+  const loose: ShownBooking[] = [];
+  for (const booking of bookings) {
+    const place = known[booking.id];
+    if (!place) {
+      loose.push({ ...booking, own: false });
+      continue;
+    }
+    grouped.get(place.roomId)?.push({ ...booking, own: true });
+  }
+  return {
+    rooms: FALLBACK_ROOMS.map((room) => ({
+      id: room.id,
+      name: room.name,
+      bookings: (grouped.get(room.id) ?? []).sort((left, right) =>
+        left.start.localeCompare(right.start),
+      ),
+    })),
+    loose: loose.sort((left, right) => left.start.localeCompare(right.start)),
+  };
+}
+
 function clampedPercent(minute: number): number {
   if (minute <= AXIS_START) return 0;
   return Math.min(100, axisPercent(minute));
 }
 
-function spanStyle(start: string, end: string): { left: string; width: string } | null {
+function unavailableSpans(
+  viewDate: string,
+  today: string,
+  minute: number,
+): { top: string; height: string }[] {
+  if (viewDate < today) return [{ top: "0%", height: "100%" }];
+  const reached = viewDate === today ? Math.max(DAY_START, minute) : DAY_START;
+  const leadEnd = Math.min(AXIS_END, reached >= DAY_END ? AXIS_END : reached);
+  const spans: { top: string; height: string }[] = [];
+  if (leadEnd > AXIS_START) {
+    spans.push({ top: "0%", height: `${axisPercent(leadEnd)}%` });
+  }
+  if (leadEnd < DAY_END) {
+    const top = axisPercent(DAY_END);
+    spans.push({ top: `${top}%`, height: `${axisPercent(AXIS_END) - top}%` });
+  }
+  return spans;
+}
+
+const WORK_HOURS = Array.from(
+  { length: DAY_END / 60 - DAY_START / 60 + 1 },
+  (_, index) => DAY_START / 60 + index,
+);
+const FIVE_MINUTES = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
+
+function durationWithinDay(start: string, minutes: number): boolean {
+  const end = addMinutes(start, minutes);
+  const endMinutes = end ? parseTime(end) : null;
+  return endMinutes !== null && endMinutes >= DAY_START && endMinutes <= DAY_END;
+}
+
+type MenuPlace = { top: number; left: number; width: number };
+
+function placeTimeMenu(anchor: DOMRect, panelHeight: number): MenuPlace {
+  const gap = 8;
+  const belowTop = anchor.bottom + gap;
+  const aboveTop = anchor.top - gap - panelHeight;
+  const fitsBelow = belowTop + panelHeight <= window.innerHeight;
+  return {
+    top: fitsBelow ? belowTop : Math.max(gap, aboveTop),
+    left: anchor.left,
+    width: anchor.width,
+  };
+}
+
+function TimeMenu({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [place, setPlace] = useState<MenuPlace | null>(null);
+  const parsed = parseTime(value);
+  const selectedHour = parsed === null ? null : Math.floor(parsed / 60);
+  const selectedMinute = parsed === null ? null : parsed % 60;
+  const [hour, setHour] = useState(selectedHour ?? DAY_START / 60);
+  const minutes = hour === DAY_END / 60 ? [0] : FIVE_MINUTES;
+
+  useEffect(() => {
+    if (open) setHour(selectedHour ?? DAY_START / 60);
+  }, [open, selectedHour]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    function update() {
+      const anchor = buttonRef.current?.getBoundingClientRect();
+      const panel = panelRef.current?.getBoundingClientRect();
+      if (!anchor || !panel) return;
+      setPlace(placeTimeMenu(anchor, panel.height));
+    }
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [open, hour]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointer(event: PointerEvent) {
+      const target = event.target as Node;
+      if (rootRef.current?.contains(target) || panelRef.current?.contains(target)) return;
+      setOpen(false);
+    }
+    document.addEventListener("pointerdown", onPointer);
+    return () => document.removeEventListener("pointerdown", onPointer);
+  }, [open]);
+
+  function chooseHour(nextHour: number) {
+    setHour(nextHour);
+    if (selectedHour === null) return;
+    const nextMinute = nextHour === DAY_END / 60 ? 0 : (selectedMinute ?? 0);
+    onChange(formatMinute(nextHour * 60 + nextMinute));
+  }
+
+  function chooseMinute(nextMinute: number) {
+    onChange(formatMinute(hour * 60 + nextMinute));
+    setOpen(false);
+  }
+
+  return (
+    <div className="field">
+      {label}
+      <div className="time-menu" ref={rootRef}>
+        <button
+          ref={buttonRef}
+          type="button"
+          className="time-menu-value"
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          aria-label={label}
+          onClick={() => setOpen((current) => !current)}
+        >
+          <span>{value || "—"}</span>
+          <ChevronIcon />
+        </button>
+        {open
+          ? createPortal(
+          <div
+            ref={panelRef}
+            className="time-menu-panel"
+            role="dialog"
+            aria-label={label}
+            style={
+              place
+                ? { top: place.top, left: place.left, width: place.width }
+                : { top: 0, left: 0, visibility: "hidden" }
+            }
+          >
+            <div className="time-menu-col" role="listbox" aria-label={label}>
+              {WORK_HOURS.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className="time-menu-option"
+                  role="option"
+                  aria-selected={item === hour}
+                  onClick={() => chooseHour(item)}
+                >
+                  {String(item).padStart(2, "0")}
+                </button>
+              ))}
+            </div>
+            <div className="time-menu-col" role="listbox" aria-label={label}>
+              {minutes.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className="time-menu-option"
+                  role="option"
+                  aria-selected={item === selectedMinute && hour === selectedHour}
+                  onClick={() => chooseMinute(item)}
+                >
+                  {String(item).padStart(2, "0")}
+                </button>
+              ))}
+            </div>
+          </div>,
+              document.body,
+            )
+          : null}
+      </div>
+    </div>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg className="trash-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+      <path
+        d="M4 7h16M9 7V5h6v2M7 7l1 12h8l1-12"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ChevronIcon() {
+  return (
+    <svg className="trash-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+      <path
+        d="M4 6l4 4 4-4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+const TimeColumn = memo(function TimeColumn() {
+  return (
+    <div className="vtl-time">
+      <div className="vtl-corner" />
+      <div className="vtl-hours">
+        {Array.from({ length: 12 }, (_, index) => {
+          const hour = 8 + index;
+          return (
+            <span
+              key={hour}
+              className={hour === 8 ? "hour hour-start" : hour === 19 ? "hour hour-end" : "hour"}
+              style={{ top: `${axisPercent(hour * 60)}%` }}
+            >
+              {formatMinute(hour * 60)}
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+});
+
+type SheetPhase = "closed" | "open" | "closing";
+
+function prefersSheetExit(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    window.matchMedia("(max-width: 639px)").matches &&
+    !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+function useSheetPresence(open: boolean) {
+  const [phase, setPhase] = useState<SheetPhase>(open ? "open" : "closed");
+  const [trackedOpen, setTrackedOpen] = useState(open);
+
+  if (open !== trackedOpen) {
+    setTrackedOpen(open);
+    if (open) setPhase("open");
+    else if (phase !== "closed") setPhase(prefersSheetExit() ? "closing" : "closed");
+  }
+
+  useEffect(() => {
+    if (phase !== "closing") return;
+    const timer = window.setTimeout(() => {
+      setPhase((current) => (current === "closing" ? "closed" : current));
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+
+  return {
+    rendered: phase !== "closed",
+    closing: phase === "closing",
+    finish() {
+      setPhase((current) => (current === "closing" ? "closed" : current));
+    },
+  };
+}
+
+function endSheet(event: { target: EventTarget; currentTarget: EventTarget; animationName: string }, finish: () => void) {
+  if (event.target !== event.currentTarget || event.animationName !== "sheet-out") return;
+  finish();
+}
+
+function spanStyle(start: string, end: string): { top: string; height: string } | null {
   const startMinutes = parseTime(start);
   const endMinutes = parseTime(end);
   if (startMinutes === null || endMinutes === null) return null;
-  const left = axisPercent(startMinutes);
-  return { left: `${left}%`, width: `${axisPercent(endMinutes) - left}%` };
+  const top = axisPercent(startMinutes);
+  return { top: `${top}%`, height: `${axisPercent(endMinutes) - top}%` };
 }
 
-export function ScheduleScreen({ api, today, now }: Props) {
-  const clock = new Date(now);
+export function ScheduleScreen({ api, today, now, date }: Props) {
+  const [clock, setClock] = useState(() => new Date(now));
   const minute = currentMinute(clock);
-  const [viewDate, setViewDate] = useState(today);
-  const [cursor, setCursor] = useState<Cursor>(() => monthOf(today));
+  const [viewDate, setViewDate] = useState(date);
+  const [cursor, setCursor] = useState<Cursor>(() => monthOf(date));
   const [loadId, setLoadId] = useState(0);
-  const [extra, setExtra] = useState<Schedule | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<Booking | null>(null);
+  const [extra, setExtra] = useState<DayList | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{
+    id: string;
+    date: string;
+    start: string;
+    end: string;
+    roomId: RoomId;
+  } | null>(null);
+  const [known, setKnown] = useState<Record<string, KnownRoom>>({});
+  const [sideOpen, setSideOpen] = useState(false);
+  const [roomOpen, setRoomOpen] = useState(false);
   const [model, setModel] = useState<ScreenModel>(() =>
-    initialModel({ roomId: "alpha", date: today, start: "", end: "", title: "" }),
+    initialModel({ roomId: "alpha", date, start: "", end: "", title: "" }),
   );
+  const bookingSheet = useSheetPresence(model.window.status !== "closed");
+  const confirmSheet = useSheetPresence(pendingDelete !== null);
+  const windowRef = useRef(model.window);
+  if (model.window.status !== "closed") windowRef.current = model.window;
+  const shownWindow = model.window.status === "closed" ? windowRef.current : model.window;
+  const deleteRef = useRef(pendingDelete);
+  if (pendingDelete) deleteRef.current = pendingDelete;
+  const shownDelete = pendingDelete ?? deleteRef.current;
   const keepRef = useRef<HTMLButtonElement>(null);
+  const roomMenuRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const busyRef = useRef(false);
   const extraSeq = useRef(0);
@@ -209,8 +535,34 @@ export function ScheduleScreen({ api, today, now }: Props) {
   }
 
   useEffect(() => {
+    const timer = window.setInterval(() => setClock(new Date()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (model.window.status === "closed") setRoomOpen(false);
+  }, [model.window.status]);
+
+  useEffect(() => {
+    if (!roomOpen) return;
+    function onPointer(event: PointerEvent) {
+      if (!roomMenuRef.current?.contains(event.target as Node)) setRoomOpen(false);
+    }
+    document.addEventListener("pointerdown", onPointer);
+    return () => document.removeEventListener("pointerdown", onPointer);
+  }, [roomOpen]);
+
+  useEffect(() => {
+    const current = new URL(window.location.href);
+    if (current.searchParams.get("date") === viewDate) return;
+    current.searchParams.set("date", viewDate);
+    const next = `${current.pathname}?${current.searchParams.toString()}`;
+    window.history.replaceState(window.history.state, "", next);
+  }, [viewDate]);
+
+  useEffect(() => {
     let cancelled = false;
-    api.getSchedule(viewDate).then((result) => {
+    api.getBookings(viewDate).then((result) => {
       if (cancelled) return;
       if (!result.ok) {
         setModel((current) =>
@@ -218,22 +570,35 @@ export function ScheduleScreen({ api, today, now }: Props) {
         );
         return;
       }
+      const placed = placeBookings(result.value, known);
       setModel((current) =>
-        reduce(current, { type: "loaded", rooms: result.value.rooms }),
+        reduce(current, {
+          type: "loaded",
+          date: viewDate,
+          rooms: placed.rooms,
+          loose: placed.loose,
+        }),
       );
     });
     return () => {
       cancelled = true;
     };
-  }, [api, viewDate, loadId]);
+  }, [api, viewDate, loadId, known]);
 
   useEffect(() => {
-    if (pendingDelete) {
+    if (confirmSheet.rendered && !confirmSheet.closing) {
       keepRef.current?.focus();
       return;
     }
-    if (model.window.status !== "closed") titleRef.current?.focus();
-  }, [pendingDelete, model.window.status]);
+    if (bookingSheet.rendered && !bookingSheet.closing && !confirmSheet.rendered) {
+      titleRef.current?.focus();
+    }
+  }, [
+    confirmSheet.rendered,
+    confirmSheet.closing,
+    bookingSheet.rendered,
+    bookingSheet.closing,
+  ]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -261,13 +626,13 @@ export function ScheduleScreen({ api, today, now }: Props) {
 
   const draft = model.draft;
   const ignoreId = editingId(model.window);
-  const occupancy = occupancyOf(draft, viewDate, model.schedule, extra);
+  const occupancy = occupancyOf(draft, viewDate, model.schedule, extra, known);
   const checked = checkInterval(
     draft,
     clock,
     (occupancy ?? []).map((booking) => ({
       id: booking.id,
-      roomId: booking.roomId,
+      roomId: draft.roomId,
       date: booking.date,
       start: booking.start,
       end: booking.end,
@@ -276,15 +641,19 @@ export function ScheduleScreen({ api, today, now }: Props) {
   );
   const weeks = monthWeeks(cursor.year, cursor.month);
   const choices = roomChoices(model.schedule);
+  const frame = model.schedule.status === "ready" ? model.schedule : null;
   const canCreate = viewDate >= today;
+  const durations = copy.durations.filter((item) => durationWithinDay(draft.start, item.minutes));
 
   function showDate(date: string) {
     const parts = parseDate(date);
     if (parts) setCursor({ year: parts.year, month: parts.month });
     setModel((current) => {
-      const loading = reduce(current, { type: "load" });
-      if (loading.submit.status === "submitting") return loading;
-      return reduce(loading, { type: "close-window" });
+      const next =
+        current.schedule.status === "ready" ? current : reduce(current, { type: "load" });
+      if (next.submit.status === "submitting") return next;
+      if (next.window.status === "closed") return next;
+      return reduce(next, { type: "close-window" });
     });
     if (date === viewDate) setLoadId((id) => id + 1);
     else setViewDate(date);
@@ -302,20 +671,13 @@ export function ScheduleScreen({ api, today, now }: Props) {
     });
   }
 
-  function openSlot(roomId: RoomId, start: string, end: string) {
-    dispatch({
-      type: "open-create",
-      draft: { roomId, date: viewDate, start, end, title: "" },
-    });
-  }
-
-  function openOwn(booking: Booking) {
-    if (!canOpenBooking(booking.ownerId)) return;
+  function openOwn(booking: ShownBooking) {
+    if (!booking.own) return;
     dispatch({
       type: "open-edit",
       bookingId: booking.id,
       draft: {
-        roomId: booking.roomId,
+        roomId: known[booking.id]?.roomId ?? draft.roomId,
         date: booking.date,
         start: booking.start,
         end: booking.end,
@@ -333,8 +695,8 @@ export function ScheduleScreen({ api, today, now }: Props) {
   }
 
   function commitDraft(next: Draft) {
-    const list = occupancyOf(next, viewDate, model.schedule, extra);
-    const previous = occupancyOf(draft, viewDate, model.schedule, extra);
+    const list = occupancyOf(next, viewDate, model.schedule, extra, known);
+    const previous = occupancyOf(draft, viewDate, model.schedule, extra, known);
     if (overlapsList(next, list, ignoreId) && !overlapsList(draft, previous, ignoreId)) {
       if (next.roomId !== draft.roomId) {
         dispatch({ type: "draft", draft: { ...next, start: "", end: "" } });
@@ -347,8 +709,8 @@ export function ScheduleScreen({ api, today, now }: Props) {
   function changeDate(date: string) {
     let next: Draft = { ...draft, date };
     if (isRealDate(date) && date === viewDate) {
-      const list = occupancyOf(next, viewDate, model.schedule, null);
-      const previous = occupancyOf(draft, viewDate, model.schedule, extra);
+      const list = occupancyOf(next, viewDate, model.schedule, null, known);
+      const previous = occupancyOf(draft, viewDate, model.schedule, extra, known);
       if (overlapsList(next, list, ignoreId) && !overlapsList(draft, previous, ignoreId)) {
         next = { ...next, start: "", end: "" };
       }
@@ -357,14 +719,15 @@ export function ScheduleScreen({ api, today, now }: Props) {
     if (!isRealDate(date) || date === viewDate) return;
     const seq = extraSeq.current + 1;
     extraSeq.current = seq;
-    void api.getSchedule(date).then((result) => {
+    void api.getBookings(date).then((result) => {
       if (extraSeq.current !== seq || !result.ok) return;
-      setExtra(result.value);
+      setExtra({ date, bookings: result.value });
       setModel((current) => {
         if (current.draft.date !== date || current.submit.status === "conflict") return current;
-        const list =
-          result.value.rooms.find((room) => room.id === current.draft.roomId)?.bookings ??
-          [];
+        const list = result.value.filter((booking) => {
+          const place = known[booking.id];
+          return !place || place.roomId === current.draft.roomId;
+        });
         const currentIgnore = editingId(current.window);
         if (!overlapsList(current.draft, list, currentIgnore)) return current;
         return reduce(current, {
@@ -387,11 +750,10 @@ export function ScheduleScreen({ api, today, now }: Props) {
     }
     const windowState = model.window;
     const input = {
-      roomId: draft.roomId,
       date: draft.date,
       start: draft.start,
       end: draft.end,
-      title: draft.title,
+      ...(draft.title.trim() ? { title: draft.title } : {}),
     };
     const timelineDate = viewDate;
     const draftDate = draft.date;
@@ -403,6 +765,10 @@ export function ScheduleScreen({ api, today, now }: Props) {
           ? await api.updateBooking(windowState.bookingId, input)
           : await api.createBooking(input);
       if (result.ok) {
+        setKnown((current) => ({
+          ...current,
+          [result.value.id]: { roomId: draft.roomId },
+        }));
         const parts = parseDate(input.date);
         if (parts) setCursor({ year: parts.year, month: parts.month });
         setModel((current) => reduce(reduce(current, { type: "saved" }), { type: "load" }));
@@ -412,23 +778,31 @@ export function ScheduleScreen({ api, today, now }: Props) {
       }
       if (result.error.code === "conflict") {
         const error = result.error;
+        const roomName =
+          choices.find((room) => room.id === draft.roomId)?.name ?? draft.roomId;
         setModel((current) =>
           reduce(current, {
             type: "conflict",
-            roomName: error.roomName,
+            roomName,
             start: error.start,
             end: error.end,
           }),
         );
-        const refreshed = await api.getSchedule(timelineDate);
+        const refreshed = await api.getBookings(timelineDate);
         if (refreshed.ok) {
+          const placed = placeBookings(refreshed.value, known);
           setModel((current) =>
-            reduce(current, { type: "loaded", rooms: refreshed.value.rooms }),
+            reduce(current, {
+              type: "loaded",
+              date: timelineDate,
+              rooms: placed.rooms,
+              loose: placed.loose,
+            }),
           );
         }
         if (draftDate !== timelineDate) {
-          const extraResult = await api.getSchedule(draftDate);
-          if (extraResult.ok) setExtra(extraResult.value);
+          const extraResult = await api.getBookings(draftDate);
+          if (extraResult.ok) setExtra({ date: draftDate, bookings: extraResult.value });
         }
         return;
       }
@@ -457,6 +831,11 @@ export function ScheduleScreen({ api, today, now }: Props) {
         );
         return;
       }
+      setKnown((current) => {
+        const next = { ...current };
+        delete next[id];
+        return next;
+      });
       setPendingDelete(null);
       setModel((current) => reduce(reduce(current, { type: "saved" }), { type: "load" }));
       setLoadId((idValue) => idValue + 1);
@@ -485,39 +864,66 @@ export function ScheduleScreen({ api, today, now }: Props) {
       ? copy.saving
       : model.submit.status === "error"
         ? copy.retry
-        : model.window.status === "edit"
+        : shownWindow.status === "edit"
           ? copy.save
           : copy.book;
   const stored =
-    model.window.status === "edit"
-      ? findBooking(model.schedule, model.window.bookingId)
+    shownWindow.status === "edit"
+      ? findBooking(model.schedule, shownWindow.bookingId)
       : null;
 
   return (
     <main className="page">
       <div className="desk">
-        <aside className="side panel">
+        <header
+          className="topbar"
+          onClick={() => {
+            if (sideOpen) setSideOpen(false);
+          }}
+        >
+          <button
+            type="button"
+            className="hamburger"
+            aria-expanded={sideOpen}
+            aria-controls="side-panel"
+            aria-label={sideOpen ? copy.hidePanel : copy.showPanel}
+            onClick={(event) => {
+              event.stopPropagation();
+              setSideOpen((open) => !open);
+            }}
+          >
+            <span className="hamburger-bars" />
+          </button>
           <h1 className="heading">{copy.title}</h1>
+        </header>
+        <aside
+          id="side-panel"
+          className={sideOpen ? "side is-open" : "side"}
+          inert={sideOpen ? undefined : true}
+        >
+          <div className="side-inner">
           <div className="calendar-block">
-            <div className="toolbar">
+            <div className="nav-head">
               <button
                 type="button"
-                className="button"
+                className="arrow"
+                aria-label={copy.prevMonth}
                 onClick={() => setCursor((current) => shiftCursor(current, -1))}
               >
-                {copy.prevMonth}
+                ‹
               </button>
+              <p className="nav-title">
+                {MONTH_NAME[cursor.month - 1]} {cursor.year}
+              </p>
               <button
                 type="button"
-                className="button"
+                className="arrow"
+                aria-label={copy.nextMonth}
                 onClick={() => setCursor((current) => shiftCursor(current, 1))}
               >
-                {copy.nextMonth}
+                ›
               </button>
             </div>
-            <p className="section-title">
-              {MONTH_NAME[cursor.month - 1]} {cursor.year}
-            </p>
             <div className="calendar" role="group" aria-label={copy.date}>
               {copy.weekdays.map((name) => (
                 <span key={name} className="weekday">
@@ -528,7 +934,13 @@ export function ScheduleScreen({ api, today, now }: Props) {
                 <button
                   key={cell.date}
                   type="button"
-                  className={cell.inMonth ? "button day" : "button day day-out"}
+                  className={[
+                    "day",
+                    cell.inMonth ? "" : "day-out",
+                    cell.date === today ? "day-today" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
                   aria-pressed={cell.date === viewDate}
                   aria-label={
                     cell.date === viewDate
@@ -539,81 +951,88 @@ export function ScheduleScreen({ api, today, now }: Props) {
                   }
                   onClick={() => showDate(cell.date)}
                 >
-                  {cellLabel(cell.date, cell.inMonth)}
+                  {cellLabel(cell.date)}
                 </button>
               ))}
             </div>
-            <p className="status">
-              {copy.selected}: {dayHeading(viewDate)}
-            </p>
           </div>
           <section className="mine">
             <h2 className="section-title">{copy.mine}</h2>
-            {model.schedule.status === "loading" ? (
-              <p className="status">{copy.loading}</p>
-            ) : null}
-            {model.schedule.status === "ready" && model.schedule.mine.status === "empty" ? (
+            {model.schedule.status === "loading" ? <Spinner label={copy.loading} /> : null}
+            {frame && frame.mine.status === "empty" ? (
               <p className="status">{copy.mineEmpty}</p>
             ) : null}
-            {model.schedule.status === "ready" && model.schedule.mine.status === "ready" ? (
+            {frame && frame.mine.status === "ready" ? (
               <ul className="booking-list">
-                {model.schedule.mine.bookings.map((booking) => (
+                {frame.mine.bookings.map((booking) => (
                   <li key={booking.id} className="booking">
                     <p className="booking-time">
                       {booking.start}–{booking.end}
                     </p>
                     <p>{booking.title ?? copy.noTitle}</p>
                     <p>
-                      {choices.find((room) => room.id === booking.roomId)?.name ??
-                        booking.roomId}
+                      {frame.rooms.find(
+                        (room) =>
+                          room.status === "occupied" &&
+                          room.bookings.some((item) => item.id === booking.id),
+                      )?.name ?? copy.room}
                     </p>
                   </li>
                 ))}
               </ul>
             ) : null}
           </section>
+          </div>
         </aside>
-        <section className="center panel">
-          <h2 className="section-title">{dayHeading(viewDate)}</h2>
-          {model.schedule.status === "ready" ? (
-            <p className="status">
-              {viewDate === today
-                ? freeNow(
-                    model.schedule.rooms.filter((room) =>
-                      isFreeAtMinute(
-                        room.status === "occupied" ? room.bookings : [],
-                        minute,
-                      ),
-                    ).length,
-                    model.schedule.rooms.length,
-                  )
-                : freeRooms(
-                    model.schedule.rooms.filter((room) => room.status === "empty").length,
-                    model.schedule.rooms.length,
-                  )}
-            </p>
-          ) : null}
+        {sideOpen ? (
+          <button
+            type="button"
+            className="side-scrim"
+            aria-label={copy.hidePanel}
+            onClick={() => setSideOpen(false)}
+          />
+        ) : null}
+        <section className="center">
+          <h2 className="day-title">{dayHeading(viewDate)}</h2>
           <div className="toolbar">
             {canCreate ? (
-              <button type="button" className="button" onClick={openBlank}>
-                {copy.book}
+              <button
+                type="button"
+                className="button button-book"
+                aria-label={copy.book}
+                onClick={openBlank}
+              >
+                <span className="book-label">{copy.book}</span>
+                <span className="book-plus" aria-hidden="true">
+                  +
+                </span>
               </button>
             ) : (
-              <p className="status">{copy.pastDate}</p>
+              <p className="status toolbar-slot">{copy.pastDate}</p>
             )}
-            <button type="button" className="button" onClick={() => showDate(addDays(viewDate, -1))}>
-              {copy.prevDay}
-            </button>
-            <button type="button" className="button" onClick={() => showDate(today)}>
-              {copy.today}
-            </button>
-            <button type="button" className="button" onClick={() => showDate(addDays(viewDate, 1))}>
-              {copy.nextDay}
-            </button>
+            <div className="day-switch">
+              <button
+                type="button"
+                className="arrow"
+                aria-label={copy.prevDay}
+                onClick={() => showDate(addDays(viewDate, -1))}
+              >
+                ‹
+              </button>
+              <button type="button" className="button" onClick={() => showDate(today)}>
+                {copy.today}
+              </button>
+              <button
+                type="button"
+                className="arrow"
+                aria-label={copy.nextDay}
+                onClick={() => showDate(addDays(viewDate, 1))}
+              >
+                ›
+              </button>
+            </div>
           </div>
-          {model.schedule.status === "loading" ? (
-            <p className="status">{copy.loading}</p>
-          ) : null}
+          {model.schedule.status === "loading" ? <Spinner label={copy.loading} fill /> : null}
           {model.schedule.status === "error" ? (
             <div className="row">
               <p className="alert" role="alert">
@@ -624,113 +1043,69 @@ export function ScheduleScreen({ api, today, now }: Props) {
               </button>
             </div>
           ) : null}
-          {model.schedule.status === "ready" ? (
+          {frame ? (
             <>
-              <div className="timeline-scroll">
-                <div className="timeline">
-                  <div className="tl-row">
-                    <div className="tl-name" />
-                    <div className="tl-scale">
-                      {Array.from({ length: 12 }, (_, index) => {
-                        const hour = 8 + index;
+              <div className="vtl">
+                <TimeColumn />
+                <div className="vtl-scroll">
+                  <div
+                    className="vtl-rooms"
+                    style={{ "--rooms": frame.rooms.length } as CSSProperties}
+                  >
+                {frame.rooms.map((room) => (
+                  <div className="vtl-room" key={`head-${room.roomId}`}>
+                    {room.name}
+                  </div>
+                ))}
+                {frame.rooms.map((room) => {
+                  const bookings = room.status === "occupied" ? room.bookings : [];
+                  return (
+                    <div className="vtl-col" key={`col-${room.roomId}`}>
+                      {unavailableSpans(frame.date, today, minute).map((style) => (
+                        <div key={style.top} className="past" style={style} />
+                      ))}
+                      {bookings.map((booking) => {
+                        const style = spanStyle(booking.start, booking.end);
+                        if (!style || !booking.own) return null;
                         return (
-                          <span
-                            key={hour}
-                            className={hour === 19 ? "hour hour-end" : "hour"}
-                            style={{ left: `${axisPercent(hour * 60)}%` }}
+                          <button
+                            key={booking.id}
+                            type="button"
+                            className="block block-mine"
+                            style={style}
+                            onClick={() => openOwn(booking)}
                           >
-                            {formatMinute(hour * 60)}
-                          </span>
+                            <span>
+                              {booking.start}–{booking.end}
+                            </span>
+                            <span>{booking.title ?? copy.noTitle}</span>
+                            <span>{copy.mineMark}</span>
+                          </button>
                         );
                       })}
-                      {viewDate === today ? (
-                        <span
-                          className="now-label"
-                          style={{ left: `${clampedPercent(minute)}%` }}
-                        >
-                          {copy.nowMark} {formatMinute(minute)}
-                        </span>
-                      ) : null}
                     </div>
+                  );
+                })}
+                {frame.loose.length > 0 ? (
+                  <div className="vtl-loose">
+                    {frame.loose.map((booking) => {
+                      const style = spanStyle(booking.start, booking.end);
+                      if (!style) return null;
+                      return (
+                        <div key={booking.id} className="block block-busy" style={style}>
+                          <span>
+                            {booking.start}–{booking.end}
+                          </span>
+                          <span>{booking.title ?? copy.noTitle}</span>
+                        </div>
+                      );
+                    })}
                   </div>
-                  {model.schedule.rooms.map((room) => {
-                    const bookings = room.status === "occupied" ? room.bookings : [];
-                    const slots = canCreate ? freeIntervals(bookings, viewDate, clock) : [];
-                    return (
-                      <div className="tl-row" key={room.roomId}>
-                        <div className="tl-name">
-                          <span>{room.name}</span>
-                          {room.status === "empty" ? (
-                            <span className="muted">{copy.empty}</span>
-                          ) : null}
-                        </div>
-                        <div className="tl-track">
-                          {viewDate === today ? (
-                            <div
-                              className="past"
-                              style={{ width: `${clampedPercent(minute)}%` }}
-                            />
-                          ) : null}
-                          {viewDate === today ? (
-                            <div
-                              className="now-line"
-                              style={{ left: `${clampedPercent(minute)}%` }}
-                            />
-                          ) : null}
-                          {slots.map((slot) => {
-                            const style = spanStyle(slot.start, slot.end);
-                            if (!style) return null;
-                            return (
-                              <button
-                                key={`${room.roomId}-${slot.start}`}
-                                type="button"
-                                className="button slot"
-                                style={style}
-                                aria-label={slotLabel(slot.start, slot.end)}
-                                onClick={() => openSlot(room.roomId, slot.start, slot.end)}
-                              >
-                                {slot.start}–{slot.end}
-                              </button>
-                            );
-                          })}
-                          {bookings.map((booking) => {
-                            const style = spanStyle(booking.start, booking.end);
-                            if (!style) return null;
-                            const mark = canOpenBooking(booking.ownerId)
-                              ? copy.mineMark
-                              : copy.others;
-                            const text = (
-                              <>
-                                <span>
-                                  {booking.start}–{booking.end}
-                                </span>
-                                <span>{booking.title ?? copy.noTitle}</span>
-                                <span>{mark}</span>
-                              </>
-                            );
-                            if (!canOpenBooking(booking.ownerId)) {
-                              return (
-                                <div key={booking.id} className="block block-busy" style={style}>
-                                  {text}
-                                </div>
-                              );
-                            }
-                            return (
-                              <button
-                                key={booking.id}
-                                type="button"
-                                className="button block block-mine"
-                                style={style}
-                                onClick={() => openOwn(booking)}
-                              >
-                                {text}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
+                ) : null}
+                {frame.date === today ? (
+                  <div className="now-line" style={{ top: `${clampedPercent(minute)}%` }} />
+                ) : null}
+                  </div>
                 </div>
               </div>
               <ul className="legend">
@@ -748,40 +1123,63 @@ export function ScheduleScreen({ api, today, now }: Props) {
           ) : null}
         </section>
       </div>
-      {model.window.status !== "closed" ? (
+      {bookingSheet.rendered ? (
         <div
-          className="dialog-backdrop"
+          className={bookingSheet.closing ? "dialog-backdrop is-closing" : "dialog-backdrop"}
           onClick={() => {
             if (model.submit.status !== "submitting") closeWindow();
           }}
         >
           <div
-            className="dialog"
+            className={bookingSheet.closing ? "dialog is-closing" : "dialog"}
             role="dialog"
             aria-modal="true"
             aria-labelledby="booking-window-title"
             onClick={(event) => event.stopPropagation()}
+            onAnimationEnd={(event) => endSheet(event, bookingSheet.finish)}
           >
+            <div className="sheet-handle" />
             <h2 id="booking-window-title" className="section-title">
-              {model.window.status === "edit" ? copy.edit : copy.create}
+              {shownWindow.status === "edit" ? copy.edit : copy.create}
             </h2>
             <form className="dialog-form" onSubmit={onSubmit}>
-              <label className="field">
+              <div className="field">
                 {copy.room}
-                <select
-                  value={draft.roomId}
-                  onChange={(event) => {
-                    if (!isRoomId(event.target.value)) return;
-                    commitDraft({ ...draft, roomId: event.target.value });
-                  }}
-                >
-                  {choices.map((room) => (
-                    <option key={room.id} value={room.id}>
-                      {room.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                <div className="room-menu" ref={roomMenuRef}>
+                  <button
+                    type="button"
+                    className="room-menu-value"
+                    aria-expanded={roomOpen}
+                    aria-haspopup="listbox"
+                    onClick={() => setRoomOpen((open) => !open)}
+                  >
+                    <span>
+                      {choices.find((room) => room.id === draft.roomId)?.name ?? draft.roomId}
+                    </span>
+                    <ChevronIcon />
+                  </button>
+                  {roomOpen ? (
+                    <ul className="room-menu-list" role="listbox" aria-label={copy.room}>
+                      {choices.map((room) => (
+                        <li key={room.id}>
+                          <button
+                            type="button"
+                            className="room-menu-option"
+                            role="option"
+                            aria-selected={room.id === draft.roomId}
+                            onClick={() => {
+                              commitDraft({ ...draft, roomId: room.id });
+                              setRoomOpen(false);
+                            }}
+                          >
+                            {room.name}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              </div>
               <label className="field">
                 {copy.titleField} ({copy.optional})
                 <input
@@ -800,58 +1198,36 @@ export function ScheduleScreen({ api, today, now }: Props) {
                   onChange={(event) => changeDate(event.target.value)}
                 />
               </label>
-              <label className="field">
-                {copy.start}
-                <input
-                  type="time"
+              <div className="time-row">
+                <TimeMenu
+                  label={copy.start}
                   value={draft.start}
-                  onChange={(event) => commitDraft({ ...draft, start: event.target.value })}
+                  onChange={(start) => commitDraft({ ...draft, start })}
                 />
-              </label>
-              <label className="field">
-                {copy.end}
-                <input
-                  type="time"
+                <TimeMenu
+                  label={copy.end}
                   value={draft.end}
-                  onChange={(event) => commitDraft({ ...draft, end: event.target.value })}
+                  onChange={(end) => commitDraft({ ...draft, end })}
                 />
-              </label>
-              <div className="chips" role="group" aria-label={copy.duration}>
-                {copy.durations.map((item) => (
-                  <button
-                    key={item.minutes}
-                    type="button"
-                    className="button"
-                    onClick={() => {
-                      const end = addMinutes(draft.start, item.minutes);
-                      if (!end) return;
-                      commitDraft({ ...draft, end });
-                    }}
-                  >
-                    {item.label}
-                  </button>
-                ))}
               </div>
-              <div>
-                <p className="booking-time">
-                  {copy.occupancy}:{" "}
-                  {choices.find((room) => room.id === draft.roomId)?.name ?? draft.roomId},{" "}
-                  {draft.date}
-                </p>
-                {occupancy === null ? <p className="status">{copy.loading}</p> : null}
-                {occupancy !== null && occupancy.length === 0 ? (
-                  <p className="status">{copy.empty}</p>
-                ) : null}
-                {occupancy !== null && occupancy.length > 0 ? (
-                  <ul className="booking-list">
-                    {occupancy.map((booking) => (
-                      <li key={booking.id}>
-                        {booking.start}–{booking.end} {booking.title ?? copy.noTitle}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-              </div>
+              {durations.length > 0 ? (
+                <div className="chips" role="group" aria-label={copy.duration}>
+                  {durations.map((item) => (
+                    <button
+                      key={item.minutes}
+                      type="button"
+                      className="button"
+                      onClick={() => {
+                        const end = addMinutes(draft.start, item.minutes);
+                        if (end === null) return;
+                        commitDraft({ ...draft, end });
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               {checked.ok ? <p className="status">{freePhrase(draft.start, draft.end)}</p> : null}
               {fieldHint ? (
                 <p className="alert" role="alert">
@@ -875,7 +1251,7 @@ export function ScheduleScreen({ api, today, now }: Props) {
               <div className="toolbar">
                 <button
                   type="submit"
-                  className="button"
+                  className="button button-primary"
                   disabled={model.submit.status === "submitting"}
                 >
                   {submitLabel}
@@ -883,42 +1259,54 @@ export function ScheduleScreen({ api, today, now }: Props) {
                 <button type="button" className="button" onClick={closeWindow}>
                   {copy.cancel}
                 </button>
-                {model.window.status === "edit" ? (
-                  <button
-                    type="button"
-                    className="button"
-                    disabled={!stored || model.submit.status === "submitting"}
-                    onClick={() => {
-                      if (stored) setPendingDelete(stored);
-                    }}
-                  >
-                    {copy.cancelBooking}
-                  </button>
-                ) : null}
               </div>
+              {shownWindow.status === "edit" ? (
+                <button
+                  type="button"
+                  className="button button-delete"
+                  disabled={!stored || model.submit.status === "submitting"}
+                  onClick={() => {
+                    if (!stored) return;
+                    setPendingDelete({
+                      id: stored.id,
+                      date: stored.date,
+                      start: stored.start,
+                      end: stored.end,
+                      roomId: draft.roomId,
+                    });
+                  }}
+                >
+                  <TrashIcon />
+                  {copy.deleteBooking}
+                </button>
+              ) : null}
             </form>
           </div>
         </div>
       ) : null}
-      {pendingDelete ? (
-        <div className="dialog-backdrop" onClick={keepBooking}>
+      {confirmSheet.rendered && shownDelete ? (
+        <div
+          className={confirmSheet.closing ? "dialog-backdrop is-closing" : "dialog-backdrop"}
+          onClick={keepBooking}
+        >
           <div
-            className="dialog"
+            className={confirmSheet.closing ? "dialog is-closing" : "dialog"}
             role="dialog"
             aria-modal="true"
             aria-labelledby="confirm-title"
             onClick={(event) => event.stopPropagation()}
+            onAnimationEnd={(event) => endSheet(event, confirmSheet.finish)}
           >
             <h2 id="confirm-title" className="section-title">
               {copy.confirmTitle}
             </h2>
             <p>
               {confirmMessage(
-                choices.find((room) => room.id === pendingDelete.roomId)?.name ??
-                  pendingDelete.roomId,
-                pendingDelete.date,
-                pendingDelete.start,
-                pendingDelete.end,
+                choices.find((room) => room.id === shownDelete.roomId)?.name ??
+                  shownDelete.roomId,
+                shownDelete.date,
+                shownDelete.start,
+                shownDelete.end,
               )}
             </p>
             {model.submit.status === "error" ? (

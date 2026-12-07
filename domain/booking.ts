@@ -3,7 +3,7 @@ export const DAY_END = 18 * 60;
 export const MIN_DURATION = 30;
 export const MAX_DURATION = 120;
 
-export type RoomId = "alpha" | "beta";
+export type RoomId = "alpha" | "beta" | "gamma" | "delta";
 export type EmployeeId = "self" | "other";
 
 export type Reason =
@@ -32,7 +32,7 @@ export type CheckedInterval = {
 };
 
 export function isRoomId(value: string): value is RoomId {
-  return value === "alpha" || value === "beta";
+  return value === "alpha" || value === "beta" || value === "gamma" || value === "delta";
 }
 
 export function localDate(now: Date): string {

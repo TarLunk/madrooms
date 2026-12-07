@@ -1,43 +1,22 @@
-import type { EmployeeId, Reason, RoomId } from "../../domain/booking";
+import type { Reason } from "../../domain/booking";
 
 export type Booking = {
   id: string;
-  roomId: RoomId;
   date: string;
   start: string;
   end: string;
-  title: string | null;
-  ownerId: EmployeeId;
+  title?: string;
 };
 
-export type BookingInput = {
-  roomId: RoomId;
+export type BookingWrite = {
   date: string;
   start: string;
   end: string;
-  title: string | null;
-};
-
-export type RoomSchedule = {
-  id: RoomId;
-  name: string;
-  bookings: Booking[];
-};
-
-export type Schedule = {
-  date: string;
-  currentEmployeeId: "self";
-  rooms: RoomSchedule[];
+  title?: string;
 };
 
 export type ApiFailure =
-  | {
-      code: "conflict";
-      roomId: RoomId;
-      roomName: string;
-      start: string;
-      end: string;
-    }
+  | { code: "conflict"; date: string; start: string; end: string }
   | { code: "validation"; reason: Reason }
   | { code: "forbidden" }
   | { code: "not_found" }
@@ -48,8 +27,8 @@ export type ApiResult<T> =
   | { ok: false; error: ApiFailure };
 
 export interface BookingApi {
-  getSchedule(date: string): Promise<ApiResult<Schedule>>;
-  createBooking(input: BookingInput): Promise<ApiResult<Booking>>;
-  updateBooking(id: string, input: BookingInput): Promise<ApiResult<Booking>>;
+  getBookings(date: string): Promise<ApiResult<Booking[]>>;
+  createBooking(input: BookingWrite): Promise<ApiResult<Booking>>;
+  updateBooking(id: string, input: BookingWrite): Promise<ApiResult<Booking>>;
   deleteBooking(id: string): Promise<ApiResult<{ ok: true }>>;
 }

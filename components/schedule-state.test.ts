@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Booking, RoomSchedule } from "../lib/api/client";
-import { canOpenBooking, initialModel, reduce, type Draft } from "./schedule-state";
+import type { RoomId } from "../domain/booking";
+import { canOpenBooking, initialModel, reduce, type Draft, type ShownBooking } from "./schedule-state";
 
 const draft: Draft = {
   roomId: "alpha",
@@ -11,17 +11,16 @@ const draft: Draft = {
   title: "План",
 };
 
-const booking: Booking = {
+const booking: ShownBooking = {
   id: "b1",
-  roomId: "alpha",
   date: "2026-12-08",
   start: "12:00",
   end: "13:30",
   title: "Своя встреча",
-  ownerId: "self",
+  own: true,
 };
 
-const rooms: RoomSchedule[] = [
+const rooms: { id: RoomId; name: string; bookings: ShownBooking[] }[] = [
   { id: "alpha", name: "Альфа", bookings: [booking] },
   { id: "beta", name: "Бета", bookings: [] },
 ];
@@ -33,9 +32,15 @@ test("loading does not present empty room rows", () => {
 });
 
 test("ready keeps both rooms when one row is empty", () => {
-  const ready = reduce(initialModel(draft), { type: "loaded", rooms });
+  const ready = reduce(initialModel(draft), {
+    type: "loaded",
+    date: draft.date,
+    rooms,
+    loose: [],
+  });
   assert.equal(ready.schedule.status, "ready");
   if (ready.schedule.status !== "ready") return;
+  assert.equal(ready.schedule.date, draft.date);
   assert.equal(ready.schedule.rooms.length, 2);
   assert.equal(ready.schedule.rooms[0].status, "occupied");
   assert.equal(ready.schedule.rooms[1].status, "empty");
@@ -50,13 +55,15 @@ test("ready keeps both rooms when one row is empty", () => {
 });
 
 test("an empty mine section is not a load error", () => {
-  const other: Booking = { ...booking, ownerId: "other", title: "Чужая встреча" };
+  const other: ShownBooking = { ...booking, own: false, title: "Чужая встреча" };
   const ready = reduce(initialModel(draft), {
     type: "loaded",
+    date: draft.date,
     rooms: [
-      { id: "alpha", name: "Альфа", bookings: [other] },
+      { id: "alpha", name: "Альфа", bookings: [] },
       { id: "beta", name: "Бета", bookings: [] },
     ],
+    loose: [other],
   });
   assert.equal(ready.schedule.status, "ready");
   if (ready.schedule.status !== "ready") return;

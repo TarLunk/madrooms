@@ -15,7 +15,7 @@ const publicSans = Public_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "Переговорные",
+  title: "MadRooms",
   description: "Бронирование переговорных комнат в течение рабочего дня",
 };
 

@@ -6,8 +6,9 @@ import { ScheduleScreen } from "./schedule-screen";
 type Props = {
   today: string;
   now: string;
+  date: string;
 };
 
-export function BookingApp({ today, now }: Props) {
-  return <ScheduleScreen api={httpBookingApi} today={today} now={now} />;
+export function BookingApp({ today, now, date }: Props) {
+  return <ScheduleScreen api={httpBookingApi} today={today} now={now} date={date} />;
 }

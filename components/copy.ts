@@ -1,12 +1,11 @@
 import type { Reason } from "../domain/booking";
 
 export const copy = {
-  title: "Переговорные",
+  title: "MadRooms",
   date: "Дата",
   rooms: "Комнаты",
   selected: "Выбрана",
   loading: "Загружаем расписание",
-  empty: "В этой комнате нет броней",
   loadError: "Не удалось загрузить расписание",
   retry: "Повторить",
   create: "Новая бронь",
@@ -21,6 +20,7 @@ export const copy = {
   saving: "Отправляем",
   change: "Изменить",
   cancelBooking: "Отменить бронь",
+  deleteBooking: "Удалить бронь",
   confirmTitle: "Отменить бронь?",
   keep: "Оставить",
   confirm: "Отменить",
@@ -39,6 +39,8 @@ export const copy = {
   today: "Сегодня",
   prevMonth: "Предыдущий месяц",
   nextMonth: "Следующий месяц",
+  hidePanel: "Скрыть панель",
+  showPanel: "Показать панель",
   cancel: "Отмена",
   close: "Закрыть",
   nowMark: "Сейчас",
