@@ -1,0 +1,26 @@
+import { createBooking } from "../../../server/store";
+import { parseBookingInput } from "../../../lib/api/parse";
+
+function statusFor(code: string): number {
+  if (code === "conflict") return 409;
+  if (code === "forbidden") return 403;
+  if (code === "not_found") return 404;
+  if (code === "unavailable") return 500;
+  return 400;
+}
+
+export async function POST(request: Request) {
+  const body: unknown = await request.json().catch(() => null);
+  const input = parseBookingInput(body);
+  if (!input) {
+    return Response.json(
+      { error: { code: "validation", reason: "malformed" } },
+      { status: 400 },
+    );
+  }
+  const result = createBooking(input);
+  if (!result.ok) {
+    return Response.json({ error: result.error }, { status: statusFor(result.error.code) });
+  }
+  return Response.json(result.value, { status: 201 });
+}
