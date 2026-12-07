@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: Request) {
   const body: unknown = await request.json().catch(() => null);
   const input = parseBookingWrite(body);
-  if (!input) {
+  if (!input || !input.roomId) {
     return Response.json(
       { error: { code: "validation", reason: "malformed" } },
       { status: 400 },

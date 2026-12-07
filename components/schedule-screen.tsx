@@ -269,9 +269,10 @@ function TimeMenu({
   const [hour, setHour] = useState(selectedHour ?? DAY_START / 60);
   const minutes = hour === DAY_END / 60 ? [0] : FIVE_MINUTES;
 
-  useEffect(() => {
-    if (open) setHour(selectedHour ?? DAY_START / 60);
-  }, [open, selectedHour]);
+  function toggle() {
+    if (!open) setHour(selectedHour ?? DAY_START / 60);
+    setOpen(!open);
+  }
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -324,7 +325,7 @@ function TimeMenu({
           aria-expanded={open}
           aria-haspopup="dialog"
           aria-label={label}
-          onClick={() => setOpen((current) => !current)}
+          onClick={toggle}
         >
           <span>{value || "—"}</span>
           <ChevronIcon />
@@ -481,8 +482,9 @@ function spanStyle(start: string, end: string): { top: string; height: string } 
   return { top: `${top}%`, height: `${axisPercent(endMinutes) - top}%` };
 }
 
-export function ScheduleScreen({ api, today, now, date }: Props) {
+export function ScheduleScreen({ api, today: serverToday, now, date }: Props) {
   const [clock, setClock] = useState(() => new Date(now));
+  const [today, setToday] = useState(serverToday);
   const minute = currentMinute(clock);
   const [viewDate, setViewDate] = useState(date);
   const [cursor, setCursor] = useState<Cursor>(() => monthOf(date));
@@ -503,12 +505,15 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
   );
   const bookingSheet = useSheetPresence(model.window.status !== "closed");
   const confirmSheet = useSheetPresence(pendingDelete !== null);
-  const windowRef = useRef(model.window);
-  if (model.window.status !== "closed") windowRef.current = model.window;
-  const shownWindow = model.window.status === "closed" ? windowRef.current : model.window;
-  const deleteRef = useRef(pendingDelete);
-  if (pendingDelete) deleteRef.current = pendingDelete;
-  const shownDelete = pendingDelete ?? deleteRef.current;
+  const [lastWindow, setLastWindow] = useState(model.window);
+  if (model.window.status !== "closed" && model.window !== lastWindow) {
+    setLastWindow(model.window);
+  }
+  const shownWindow = model.window.status === "closed" ? lastWindow : model.window;
+  const [lastDelete, setLastDelete] = useState(pendingDelete);
+  if (pendingDelete && pendingDelete !== lastDelete) setLastDelete(pendingDelete);
+  const shownDelete = pendingDelete ?? lastDelete;
+  const roomMenuOpen = roomOpen && model.window.status !== "closed";
   const keepRef = useRef<HTMLButtonElement>(null);
   const roomMenuRef = useRef<HTMLDivElement>(null);
   const roomButtonRef = useRef<HTMLButtonElement>(null);
@@ -522,16 +527,16 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
   }
 
   useEffect(() => {
-    const timer = window.setInterval(() => setClock(new Date()), 15_000);
+    const timer = window.setInterval(() => {
+      const next = new Date();
+      setClock(next);
+      setToday(localDate(next));
+    }, 15_000);
     return () => window.clearInterval(timer);
   }, []);
 
-  useEffect(() => {
-    if (model.window.status === "closed") setRoomOpen(false);
-  }, [model.window.status]);
-
   useLayoutEffect(() => {
-    if (!roomOpen) return;
+    if (!roomMenuOpen) return;
     function update() {
       const anchor = roomButtonRef.current?.getBoundingClientRect();
       const panel = roomListRef.current?.getBoundingClientRect();
@@ -545,10 +550,10 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };
-  }, [roomOpen]);
+  }, [roomMenuOpen]);
 
   useEffect(() => {
-    if (!roomOpen) return;
+    if (!roomMenuOpen) return;
     function onPointer(event: PointerEvent) {
       const target = event.target as Node;
       if (roomMenuRef.current?.contains(target) || roomListRef.current?.contains(target)) return;
@@ -556,7 +561,7 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
     }
     document.addEventListener("pointerdown", onPointer);
     return () => document.removeEventListener("pointerdown", onPointer);
-  }, [roomOpen]);
+  }, [roomMenuOpen]);
 
   useEffect(() => {
     const current = new URL(window.location.href);
@@ -670,6 +675,7 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
   }
 
   function openBlank() {
+    setRoomOpen(false);
     dispatch({
       type: "open-create",
       draft: { roomId: "alpha", date: viewDate, start: "", end: "", title: "" },
@@ -678,6 +684,7 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
 
   function openOwn(booking: ShownBooking) {
     if (!booking.own) return;
+    setRoomOpen(false);
     dispatch({
       type: "open-edit",
       bookingId: booking.id,
@@ -770,7 +777,7 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
       if (result.ok) {
         const parts = parseDate(input.date);
         if (parts) setCursor({ year: parts.year, month: parts.month });
-        setModel((current) => reduce(reduce(current, { type: "saved" }), { type: "load" }));
+        dispatch({ type: "saved" });
         if (input.date === timelineDate) setLoadId((id) => id + 1);
         else setViewDate(input.date);
         return;
@@ -834,7 +841,7 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
         return;
       }
       setPendingDelete(null);
-      setModel((current) => reduce(reduce(current, { type: "saved" }), { type: "load" }));
+      dispatch({ type: "saved" });
       setLoadId((idValue) => idValue + 1);
     } catch {
       setModel((current) =>
@@ -1026,7 +1033,7 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
             </div>
           </div>
           {model.schedule.status === "loading" ? <Spinner label={copy.loading} fill /> : null}
-          {model.schedule.status === "error" ? (
+          {model.schedule.status === "error" && model.window.status === "closed" ? (
             <div className="row">
               <p className="alert" role="alert">
                 {model.schedule.message}
@@ -1139,7 +1146,7 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
                     ref={roomButtonRef}
                     type="button"
                     className="room-menu-value"
-                    aria-expanded={roomOpen}
+                    aria-expanded={roomMenuOpen}
                     aria-haspopup="listbox"
                     onClick={() => setRoomOpen((open) => !open)}
                   >
@@ -1148,7 +1155,7 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
                     </span>
                     <ChevronIcon />
                   </button>
-                  {roomOpen
+                  {roomMenuOpen
                     ? createPortal(
                         <ul
                           ref={roomListRef}
@@ -1285,7 +1292,7 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
                       date: stored.date,
                       start: stored.start,
                       end: stored.end,
-                      roomId: draft.roomId,
+                      roomId: stored.roomId ?? draft.roomId,
                     });
                   }}
                 >
