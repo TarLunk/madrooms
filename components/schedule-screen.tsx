@@ -7,6 +7,7 @@ import {
   AXIS_START,
   DAY_END,
   DAY_START,
+  MIN_DURATION,
   addDays,
   addMinutes,
   axisPercent,
@@ -25,6 +26,7 @@ import {
   confirmMessage,
   conflictMessage,
   copy,
+  overlapMessage,
   deleteError,
   freePhrase,
   saveError,
@@ -149,13 +151,13 @@ function occupancyOf(
   return extra.bookings.filter((booking) => booking.roomId === draft.roomId);
 }
 
-function overlapsList(
+function clashingBookings(
   draft: Draft,
   bookings: Booking[] | null,
   ignoreId: string | null,
-): boolean {
-  if (!bookings || !draft.start || !draft.end) return false;
-  return bookings.some(
+): Booking[] {
+  if (!bookings || !draft.start || !draft.end) return [];
+  return bookings.filter(
     (booking) =>
       booking.id !== ignoreId &&
       booking.date === draft.date &&
@@ -229,6 +231,36 @@ const WORK_HOURS = Array.from(
 );
 const FIVE_MINUTES = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
 
+function menuSlots(earliest: number): {
+  hours: number[];
+  minutesFor: (hour: number) => number[];
+} {
+  const minutesForHour = new Map<number, number[]>();
+  const hours: number[] = [];
+  for (const hour of WORK_HOURS) {
+    const slots = hour === DAY_END / 60 ? [0] : FIVE_MINUTES;
+    const minutes = slots.filter((item) => hour * 60 + item >= earliest);
+    if (minutes.length === 0) continue;
+    hours.push(hour);
+    minutesForHour.set(hour, minutes);
+  }
+  return {
+    hours,
+    minutesFor(hour: number) {
+      return minutesForHour.get(hour) ?? [];
+    },
+  };
+}
+
+function firstSlot(earliest: number): number | null {
+  const slots = menuSlots(earliest);
+  const hour = slots.hours[0];
+  if (hour === undefined) return null;
+  const minuteOfHour = slots.minutesFor(hour)[0];
+  if (minuteOfHour === undefined) return null;
+  return hour * 60 + minuteOfHour;
+}
+
 function durationWithinDay(start: string, minutes: number): boolean {
   const end = addMinutes(start, minutes);
   const endMinutes = end ? parseTime(end) : null;
@@ -252,10 +284,12 @@ function placeTimeMenu(anchor: DOMRect, panelHeight: number): MenuPlace {
 function TimeMenu({
   label,
   value,
+  earliest,
   onChange,
 }: {
   label: string;
   value: string;
+  earliest: number;
   onChange: (value: string) => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -266,11 +300,19 @@ function TimeMenu({
   const parsed = parseTime(value);
   const selectedHour = parsed === null ? null : Math.floor(parsed / 60);
   const selectedMinute = parsed === null ? null : parsed % 60;
-  const [hour, setHour] = useState(selectedHour ?? DAY_START / 60);
-  const minutes = hour === DAY_END / 60 ? [0] : FIVE_MINUTES;
+  const slots = menuSlots(earliest);
+  const [hour, setHour] = useState(selectedHour ?? slots.hours[0] ?? DAY_START / 60);
+  const shownHour = slots.hours.includes(hour) ? hour : (slots.hours[0] ?? hour);
+  const minutes = slots.minutesFor(shownHour);
 
   function toggle() {
-    if (!open) setHour(selectedHour ?? DAY_START / 60);
+    if (!open) {
+      const next =
+        selectedHour !== null && slots.hours.includes(selectedHour)
+          ? selectedHour
+          : (slots.hours[0] ?? DAY_START / 60);
+      setHour(next);
+    }
     setOpen(!open);
   }
 
@@ -289,7 +331,7 @@ function TimeMenu({
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };
-  }, [open, hour]);
+  }, [open, hour, earliest]);
 
   useEffect(() => {
     if (!open) return;
@@ -305,12 +347,14 @@ function TimeMenu({
   function chooseHour(nextHour: number) {
     setHour(nextHour);
     if (selectedHour === null) return;
-    const nextMinute = nextHour === DAY_END / 60 ? 0 : (selectedMinute ?? 0);
-    onChange(formatMinute(nextHour * 60 + nextMinute));
+    const allowed = slots.minutesFor(nextHour);
+    const kept = selectedMinute !== null && allowed.includes(selectedMinute) ? selectedMinute : allowed[0];
+    if (kept === undefined) return;
+    onChange(formatMinute(nextHour * 60 + kept));
   }
 
   function chooseMinute(nextMinute: number) {
-    onChange(formatMinute(hour * 60 + nextMinute));
+    onChange(formatMinute(shownHour * 60 + nextMinute));
     setOpen(false);
   }
 
@@ -344,13 +388,13 @@ function TimeMenu({
             }
           >
             <div className="time-menu-col" role="listbox" aria-label={label}>
-              {WORK_HOURS.map((item) => (
+              {slots.hours.map((item) => (
                 <button
                   key={item}
                   type="button"
                   className="time-menu-option"
                   role="option"
-                  aria-selected={item === hour}
+                  aria-selected={item === shownHour}
                   onClick={() => chooseHour(item)}
                 >
                   {String(item).padStart(2, "0")}
@@ -364,7 +408,7 @@ function TimeMenu({
                   type="button"
                   className="time-menu-option"
                   role="option"
-                  aria-selected={item === selectedMinute && hour === selectedHour}
+                  aria-selected={item === selectedMinute && shownHour === selectedHour}
                   onClick={() => chooseMinute(item)}
                 >
                   {String(item).padStart(2, "0")}
@@ -654,6 +698,11 @@ export function ScheduleScreen({ api, today: serverToday, now, date }: Props) {
   const frame = model.schedule.status === "ready" ? model.schedule : null;
   const canCreate = viewDate >= today;
   const durations = copy.durations.filter((item) => durationWithinDay(draft.start, item.minutes));
+  const startMinute = parseTime(draft.start);
+  const startEarliest = draft.date === today ? minute : DAY_START;
+  const openEnd =
+    draft.date === today ? (firstSlot(startEarliest) ?? DAY_END + 1) + MIN_DURATION : DAY_START;
+  const endEarliest = startMinute === null ? openEnd : startMinute + MIN_DURATION;
 
   function showDate(date: string) {
     const parts = parseDate(date);
@@ -707,43 +756,17 @@ export function ScheduleScreen({ api, today: serverToday, now, date }: Props) {
   }
 
   function commitDraft(next: Draft) {
-    const list = occupancyOf(next, viewDate, model.schedule, extra);
-    const previous = occupancyOf(draft, viewDate, model.schedule, extra);
-    if (overlapsList(next, list, ignoreId) && !overlapsList(draft, previous, ignoreId)) {
-      if (next.roomId !== draft.roomId) {
-        dispatch({ type: "draft", draft: { ...next, start: "", end: "" } });
-      }
-      return;
-    }
     dispatch({ type: "draft", draft: next });
   }
 
   function changeDate(date: string) {
-    let next: Draft = { ...draft, date };
-    if (isRealDate(date) && date === viewDate) {
-      const list = occupancyOf(next, viewDate, model.schedule, null);
-      const previous = occupancyOf(draft, viewDate, model.schedule, extra);
-      if (overlapsList(next, list, ignoreId) && !overlapsList(draft, previous, ignoreId)) {
-        next = { ...next, start: "", end: "" };
-      }
-    }
-    dispatch({ type: "draft", draft: next });
+    dispatch({ type: "draft", draft: { ...draft, date } });
     if (!isRealDate(date) || date === viewDate) return;
     const seq = extraSeq.current + 1;
     extraSeq.current = seq;
     void api.getBookings(date).then((result) => {
       if (extraSeq.current !== seq || !result.ok) return;
       setExtra({ date, bookings: result.value });
-      setModel((current) => {
-        if (current.draft.date !== date || current.submit.status === "conflict") return current;
-        const list = result.value.filter((booking) => booking.roomId === current.draft.roomId);
-        const currentIgnore = editingId(current.window);
-        if (!overlapsList(current.draft, list, currentIgnore)) return current;
-        return reduce(current, {
-          type: "draft",
-          draft: { ...current.draft, start: "", end: "" },
-        });
-      });
     });
   }
 
@@ -751,6 +774,7 @@ export function ScheduleScreen({ api, today: serverToday, now, date }: Props) {
     event.preventDefault();
     if (
       busyRef.current ||
+      !checked.ok ||
       model.submit.status === "submitting" ||
       model.window.status === "closed" ||
       pendingDelete
@@ -862,7 +886,9 @@ export function ScheduleScreen({ api, today: serverToday, now, date }: Props) {
     );
   }
 
-  const fieldHint = describeHint(draft, clock, checked);
+  const clashes = clashingBookings(draft, occupancy, ignoreId);
+  const fieldHint = describeHint(draft, clock, checked, clashes);
+  const canSave = checked.ok && model.submit.status !== "submitting";
   const submitLabel =
     model.submit.status === "submitting"
       ? copy.saving
@@ -1212,11 +1238,13 @@ export function ScheduleScreen({ api, today: serverToday, now, date }: Props) {
                 <TimeMenu
                   label={copy.start}
                   value={draft.start}
+                  earliest={startEarliest}
                   onChange={(start) => commitDraft({ ...draft, start })}
                 />
                 <TimeMenu
                   label={copy.end}
                   value={draft.end}
+                  earliest={endEarliest}
                   onChange={(end) => commitDraft({ ...draft, end })}
                 />
               </div>
@@ -1272,7 +1300,7 @@ export function ScheduleScreen({ api, today: serverToday, now, date }: Props) {
                 <button
                   type="submit"
                   className="button button-primary"
-                  disabled={model.submit.status === "submitting"}
+                  disabled={!canSave}
                 >
                   {submitLabel}
                 </button>
@@ -1364,6 +1392,7 @@ function describeHint(
   draft: Draft,
   clock: Date,
   checked: ReturnType<typeof checkInterval>,
+  clashes: Booking[],
 ): string | null {
   if (checked.ok) return null;
   if (!draft.start || !draft.end) {
@@ -1372,5 +1401,6 @@ function describeHint(
     }
     return null;
   }
+  if (checked.reason === "overlap") return overlapMessage(clashes);
   return copy.reasons[checked.reason];
 }

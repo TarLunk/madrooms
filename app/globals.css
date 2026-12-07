@@ -134,8 +134,8 @@ body {
 }
 
 .button-primary:disabled {
-  background: var(--color-selection);
-  color: var(--color-white);
+  background: var(--color-edge);
+  color: var(--color-muted);
 }
 
 .button-delete {

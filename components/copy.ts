@@ -64,6 +64,19 @@ export const copy = {
   } satisfies Record<Reason, string>,
 };
 
+export function overlapMessage(
+  bookings: { title?: string | null; start: string; end: string }[],
+): string {
+  const named = bookings.map((booking) => {
+    const title = booking.title?.trim() ? booking.title.trim() : copy.noTitle;
+    return `«${title}» (${booking.start}–${booking.end})`;
+  });
+  if (named.length === 0) return copy.reasons.overlap;
+  if (named.length === 1) return `Пересекается с бронью ${named[0]}.`;
+  const last = named[named.length - 1];
+  return `Пересекается с бронями ${named.slice(0, -1).join(", ")} и ${last}.`;
+}
+
 export function conflictMessage(roomName: string, start: string, end: string): string {
   return `Комната ${roomName} не приняла время ${start}–${end}: оно уже занято.`;
 }
