@@ -21,11 +21,8 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html
-      lang="ru"
-      className={`${outfit.variable} ${publicSans.variable} h-full antialiased`}
-    >
-      <body className="min-h-full">{children}</body>
+    <html lang="ru" className={`${outfit.variable} ${publicSans.variable} antialiased`}>
+      <body>{children}</body>
     </html>
   );
 }
