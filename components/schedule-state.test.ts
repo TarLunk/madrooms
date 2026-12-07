@@ -116,6 +116,17 @@ test("conflict keeps the open window and the draft, and another failure can be r
   assert.equal(edited.submit.status, "idle");
   assert.equal(edited.draft.title, "Другое");
   assert.equal(edited.window.status, "create");
+  const refreshFailed = reduce(conflict, {
+    type: "load-failed",
+    message: "Не удалось загрузить расписание",
+  });
+  assert.equal(refreshFailed.schedule.status, "error");
+  if (refreshFailed.schedule.status === "error") {
+    assert.equal(refreshFailed.schedule.message, "Не удалось загрузить расписание");
+  }
+  assert.equal(refreshFailed.window.status, "create");
+  assert.equal(refreshFailed.submit.status, "conflict");
+  assert.deepEqual(refreshFailed.draft, draft);
 });
 
 test("only the current employee can open a booking", () => {

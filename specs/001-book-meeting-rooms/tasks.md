@@ -267,5 +267,10 @@ description: "Task list for meeting-room booking"
 - Метка `[USn]` только у задач историй
 - Компоновка экрана берётся из `contracts/screen.md`, токены — из `ready.so-DESIGN.md`
 - Новые пакеты, включая библиотеку таймлайна, не добавлять
-- T001–T048 выполнены. T039–T048 перевели границу на контракт `Booking`
+- T001–T050 выполнены. T049 оставляет черновик и показывает ошибку, если после конфликта шкала не обновилась
 - В JSON брони только поля контракта. `data-model.md` `Бронь.roomId` и `Бронь.ownerId` остаются внутри `server/store.ts`
+
+## Phase 10: Convergence
+
+- [X] T049 Если после конфликта обновление таймлайна в `components/schedule-screen.tsx` не удалось, показать ошибку загрузки и повтор, не очищая черновик окна per spec: Edge Cases (partial)
+- [X] T050 Зафиксировать текущую левую панель в `spec.md` и `contracts/screen.md`: без отдельного заголовка, сверху календарь, ниже «Мои брони» per plan: contracts/screen.md (missing)

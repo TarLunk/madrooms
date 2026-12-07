@@ -797,6 +797,10 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
               rooms: placed.rooms,
             }),
           );
+        } else {
+          setModel((current) =>
+            reduce(current, { type: "load-failed", message: copy.loadError }),
+          );
         }
         if (draftDate !== timelineDate) {
           const extraResult = await api.getBookings(draftDate);
@@ -1246,6 +1250,16 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
                 <p className="alert" role="alert">
                   {model.submit.message}
                 </p>
+              ) : null}
+              {model.schedule.status === "error" ? (
+                <div className="row">
+                  <p className="alert" role="alert">
+                    {model.schedule.message}
+                  </p>
+                  <button type="button" className="button" onClick={retryLoad}>
+                    {copy.retry}
+                  </button>
+                </div>
               ) : null}
               <div className="toolbar">
                 <button
