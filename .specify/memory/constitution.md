@@ -1,50 +1,132 @@
-# [PROJECT_NAME] Constitution
-<!-- Example: Spec Constitution, TaskFlow Constitution, etc. -->
+<!--
+Sync Impact Report
+- Version change: 1.0.0 → 1.1.0
+- Modified principles: none
+- Added sections:
+  - IX. Визуальный язык
+- Removed sections: none
+- Follow-up TODOs: none
+- Rationale: MINOR — новый принцип. Цвета, шрифты, размеры, отступы
+  и скругления берутся из ready.so-DESIGN.md. Компоновка экранов
+  берётся из спецификации фичи.
+-->
+
+# Madrooms Constitution
 
 ## Core Principles
 
-### [PRINCIPLE_1_NAME]
-<!-- Example: I. Library-First -->
-[PRINCIPLE_1_DESCRIPTION]
-<!-- Example: Every feature starts as a standalone library; Libraries must be self-contained, independently testable, documented; Clear purpose required - no organizational-only libraries -->
+### I. Чистая бизнес-логика
 
-### [PRINCIPLE_2_NAME]
-<!-- Example: II. CLI Interface -->
-[PRINCIPLE_2_DESCRIPTION]
-<!-- Example: Every library exposes functionality via CLI; Text in/out protocol: stdin/args → stdout, errors → stderr; Support JSON + human-readable formats -->
+Бизнес-логика MUST жить в чистых функциях: без React и без сети.
+Одна реализация MUST обслуживать клиент и mock-сервер и MUST быть
+покрыта тестами на граничные случаи. Текущее время MUST передаваться
+аргументом, а не читаться из глобальных часов.
 
-### [PRINCIPLE_3_NAME]
-<!-- Example: III. Test-First (NON-NEGOTIABLE) -->
-[PRINCIPLE_3_DESCRIPTION]
-<!-- Example: TDD mandatory: Tests written → User approved → Tests fail → Then implement; Red-Green-Refactor cycle strictly enforced -->
+Обоснование: общая реализация не даёт правилам клиента и mock-сервера
+разъехаться, а инъекция времени делает граничные случаи
+воспроизводимыми.
 
-### [PRINCIPLE_4_NAME]
-<!-- Example: IV. Integration Testing -->
-[PRINCIPLE_4_DESCRIPTION]
-<!-- Example: Focus areas requiring integration tests: New library contract tests, Contract changes, Inter-service communication, Shared schemas -->
+### II. Разделение слоёв
 
-### [PRINCIPLE_5_NAME]
-<!-- Example: V. Observability, VI. Versioning & Breaking Changes, VII. Simplicity -->
-[PRINCIPLE_5_DESCRIPTION]
-<!-- Example: Text I/O ensures debuggability; Structured logging required; Or: MAJOR.MINOR.BUILD format; Or: Start simple, YAGNI principles -->
+Слои API-клиента, данных и UI MUST быть разделены. Вызовы API MUST
+идти через интерфейс. UI MUST NOT вызывать `fetch` напрямую. Замена
+mock-клиента на реальный API MUST NOT требовать правок UI.
 
-## [SECTION_2_NAME]
-<!-- Example: Additional Constraints, Security Requirements, Performance Standards, etc. -->
+Обоснование: UI зависит от контракта, а не от транспорта, поэтому
+источник данных меняется отдельно от экранов.
 
-[SECTION_2_CONTENT]
-<!-- Example: Technology stack requirements, compliance standards, deployment policies, etc. -->
+### III. Сервер — источник истины
 
-## [SECTION_3_NAME]
-<!-- Example: Development Workflow, Review Process, Quality Gates, etc. -->
+Сервер MUST быть источником истины. Клиентская валидация MUST только
+подсказывать и MUST NOT заменять решение сервера. Ошибки сервера MUST
+быть типизированы. UI MUST сохранять пользовательский ввод при любой
+ошибке.
 
-[SECTION_3_CONTENT]
-<!-- Example: Code review requirements, testing gates, deployment approval process, etc. -->
+Обоснование: подсказка ускоряет ввод, но принять данные может только
+сервер; потеря ввода при ошибке ломает сценарий исправления.
+
+### IV. Явные состояния UI
+
+Состояния `loading`, `empty`, `error` и `submitting` MUST быть явной
+моделью. Эти состояния MUST NOT выражаться россыпью независимых
+булевых флагов.
+
+Обоснование: явная модель исключает невозможные сочетания флагов,
+и каждое состояние можно проверить отдельно.
+
+### V. Строгая типизация
+
+TypeScript MUST работать в режиме `strict`. Тип `any` MUST NOT
+использоваться. Данные на границе API MUST проверяться при входе.
+Lint и typecheck MUST проходить.
+
+Обоснование: на границе сети форма данных не гарантирована, пока
+она не проверена.
+
+### VI. Доступность и адаптивность
+
+Интерфейс MUST соблюдать требования доступности и MUST оставаться
+пригодным от ширины 360px.
+
+Обоснование: узкий экран и вспомогательные технологии входят в
+основной сценарий.
+
+### VII. Минимальная достаточность
+
+Реализация MUST ограничиваться заданием. Каждая зависимость MUST быть
+оправдана конкретной необходимостью этой задачи.
+
+Обоснование: код и пакеты вне задания увеличивают поверхность ошибок,
+не приближая результат.
+
+### VIII. Стек
+
+Основа стека MUST быть Next.js, React и TypeScript.
+
+Обоснование: один стек фиксирует сборку, рендер и типизацию проекта.
+
+### IX. Визуальный язык
+
+Визуальный язык интерфейса MUST следовать `ready.so-DESIGN.md`.
+Цвета, шрифты, размеры, отступы и скругления MUST браться из этого
+файла и MUST NOT заменяться значениями, которых в нём нет.
+Компоновка экранов MUST следовать спецификации фичи.
+
+Обоснование: дизайн-документ задаёт внешний вид, спецификация —
+состав и порядок экранов. Подмена токенов или перенос чужой
+компоновки ломает один из этих источников.
+
+## Ограничения
+
+Новая зависимость MUST NOT добавляться без явного согласования.
+Согласование MUST быть получено до установки пакета.
+
+## Контроль качества
+
+Изменение не завершено, пока не выполнено всё ниже:
+
+- Lint и typecheck проходят.
+- Граничные случаи чистой бизнес-логики покрыты тестами.
+- Состояния UI выражены явной моделью, а не набором булевых флагов.
+- Ошибки сервера типизированы, ввод пользователя при ошибке сохранён.
+- UI не обращается к сети в обход интерфейса API.
+- Цвета, шрифты, размеры, отступы и скругления взяты из
+  `ready.so-DESIGN.md`. Компоновка экрана следует спецификации фичи.
 
 ## Governance
-<!-- Example: Constitution supersedes all other practices; Amendments require documentation, approval, migration plan -->
 
-[GOVERNANCE_RULES]
-<!-- Example: All PRs/reviews must verify compliance; Complexity must be justified; Use [GUIDANCE_FILE] for runtime development guidance -->
+Эта конституция имеет приоритет над противоречащей ей практикой.
+Поправка требует изменения этого файла, подъёма версии и краткого
+обоснования в Sync Impact Report. Отчёт — черновик ревью и MUST быть
+удалён до коммита конституции.
 
-**Version**: [CONSTITUTION_VERSION] | **Ratified**: [RATIFICATION_DATE] | **Last Amended**: [LAST_AMENDED_DATE]
-<!-- Example: Version: 2.1.1 | Ratified: 2025-06-13 | Last Amended: 2025-07-16 -->
+Версии:
+
+- MAJOR: удаление или переопределение принципа, ломающее прежние правила.
+- MINOR: новый принцип или существенное расширение существующего.
+- PATCH: уточнение формулировки без смены смысла.
+
+Ревью MUST проверять соответствие этим принципам. Отступление допустимо
+только если причина записана в том же изменении.
+
+**Version**: 1.1.0 | **Ratified**: 2026-12-07 | **Last Amended**: 2026-12-07
