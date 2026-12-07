@@ -35,12 +35,12 @@
 
 html,
 body {
-  height: 100%;
+  height: 100dvh;
+  overflow: hidden;
 }
 
 body {
   margin: 0;
-  overflow: hidden;
   background: var(--color-canvas);
   color: var(--color-ink);
   font-family: var(--font-text);
@@ -55,6 +55,7 @@ body {
   margin: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .heading {
@@ -372,9 +373,11 @@ body {
   gap: var(--space-16);
   min-width: 0;
   min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: hidden;
   padding: var(--space-16) var(--space-24) var(--space-24);
+  @media (max-width: 640px) {
+    padding: var(--space-16) var(--space-8) var(--space-24);
+  }
 }
 
 .day-title {
@@ -659,35 +662,52 @@ body {
 }
 
 .vtl {
-  position: relative;
   --time-col: calc(var(--space-32) + var(--space-24));
   --head-row: calc(var(--space-32) + var(--space-16));
   --body-row: calc(var(--space-32) * 33);
-  display: grid;
-  grid-template-columns: var(--time-col) minmax(0, 1fr);
-  min-width: 0;
-  border-top: 1px solid var(--color-edge);
-}
-
-.vtl-time,
-.vtl-rooms {
-  display: grid;
-  grid-template-rows: var(--head-row) var(--body-row);
-  min-width: 0;
-}
-
-.vtl-scroll {
-  min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  touch-action: pan-x pan-y;
-}
-
-.vtl-rooms {
   --room-col: minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--color-edge);
+  touch-action: pan-x pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-muted) transparent;
+}
+
+.vtl-canvas {
   position: relative;
-  grid-template-columns: repeat(var(--rooms), var(--room-col));
+  display: grid;
+  grid-template-columns: var(--time-col) repeat(var(--rooms), var(--room-col));
+  grid-template-rows: var(--head-row) var(--body-row);
   min-width: 100%;
+}
+
+.vtl-corner {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.vtl-room {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  grid-row: 1;
+}
+
+.vtl-hours {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  grid-column: 1;
+  grid-row: 2;
+  background: var(--color-white);
 }
 
 .vtl-corner,
@@ -710,12 +730,12 @@ body {
 
 .vtl-hours,
 .vtl-col {
-  position: relative;
   min-width: 0;
   height: var(--body-row);
 }
 
 .vtl-col {
+  position: relative;
   border-left: 1px solid var(--color-edge);
   background-image: repeating-linear-gradient(
     to bottom,
@@ -773,11 +793,11 @@ body {
 
 .now-line {
   position: absolute;
-  grid-column: 1 / -1;
+  grid-column: 2 / -1;
   grid-row: 2;
   left: 0;
   right: 0;
-  z-index: 3;
+  z-index: 1;
   height: 2px;
   margin: 0;
   border: 0;
@@ -913,7 +933,7 @@ body {
     width: min(100%, calc(var(--space-32) * 10));
   }
 
-  .vtl-rooms {
+  .vtl-canvas {
     --room-col: calc(var(--space-32) * 4);
     width: max-content;
   }

@@ -301,11 +301,14 @@ function TimeMenu({
   const selectedHour = parsed === null ? null : Math.floor(parsed / 60);
   const selectedMinute = parsed === null ? null : parsed % 60;
   const slots = menuSlots(earliest);
+  const hasSlots = slots.hours.length > 0;
   const [hour, setHour] = useState(selectedHour ?? slots.hours[0] ?? DAY_START / 60);
   const shownHour = slots.hours.includes(hour) ? hour : (slots.hours[0] ?? hour);
   const minutes = slots.minutesFor(shownHour);
+  if (open && !hasSlots) setOpen(false);
 
   function toggle() {
+    if (!hasSlots) return;
     if (!open) {
       const next =
         selectedHour !== null && slots.hours.includes(selectedHour)
@@ -366,15 +369,15 @@ function TimeMenu({
           ref={buttonRef}
           type="button"
           className="time-menu-value"
-          aria-expanded={open}
-          aria-haspopup="dialog"
+          aria-expanded={open && hasSlots}
+          aria-haspopup={hasSlots ? "dialog" : undefined}
           aria-label={label}
           onClick={toggle}
         >
           <span>{value || "—"}</span>
           <ChevronIcon />
         </button>
-        {open
+        {open && hasSlots
           ? createPortal(
           <div
             ref={panelRef}
@@ -456,22 +459,19 @@ function ChevronIcon() {
 
 const TimeColumn = memo(function TimeColumn() {
   return (
-    <div className="vtl-time">
-      <div className="vtl-corner" />
-      <div className="vtl-hours">
-        {Array.from({ length: 12 }, (_, index) => {
-          const hour = 8 + index;
-          return (
-            <span
-              key={hour}
-              className={hour === 8 ? "hour hour-start" : hour === 19 ? "hour hour-end" : "hour"}
-              style={{ top: `${axisPercent(hour * 60)}%` }}
-            >
-              {formatMinute(hour * 60)}
-            </span>
-          );
-        })}
-      </div>
+    <div className="vtl-hours">
+      {Array.from({ length: 12 }, (_, index) => {
+        const hour = 8 + index;
+        return (
+          <span
+            key={hour}
+            className={hour === 8 ? "hour hour-start" : hour === 19 ? "hour hour-end" : "hour"}
+            style={{ top: `${axisPercent(hour * 60)}%` }}
+          >
+            {formatMinute(hour * 60)}
+          </span>
+        );
+      })}
     </div>
   );
 });
@@ -703,6 +703,8 @@ export function ScheduleScreen({ api, today: serverToday, now, date }: Props) {
   const openEnd =
     draft.date === today ? (firstSlot(startEarliest) ?? DAY_END + 1) + MIN_DURATION : DAY_START;
   const endEarliest = startMinute === null ? openEnd : startMinute + MIN_DURATION;
+  const startHasSlots = menuSlots(startEarliest).hours.length > 0;
+  const endHasSlots = menuSlots(endEarliest).hours.length > 0;
 
   function showDate(date: string) {
     const parts = parseDate(date);
@@ -1018,7 +1020,7 @@ export function ScheduleScreen({ api, today: serverToday, now, date }: Props) {
             onClick={() => setSideOpen(false)}
           />
         ) : null}
-        <section className="center">
+        <section className="center max-w-7xl mx-auto w-full">
           <h2 className="day-title">{dayHeading(viewDate)}</h2>
           <div className="toolbar">
             {canCreate ? (
@@ -1072,17 +1074,17 @@ export function ScheduleScreen({ api, today: serverToday, now, date }: Props) {
           {frame ? (
             <>
               <div className="vtl">
-                <TimeColumn />
-                <div className="vtl-scroll">
-                  <div
-                    className="vtl-rooms"
-                    style={{ "--rooms": frame.rooms.length } as CSSProperties}
-                  >
+                <div
+                  className="vtl-canvas"
+                  style={{ "--rooms": frame.rooms.length } as CSSProperties}
+                >
+                <div className="vtl-corner" />
                 {frame.rooms.map((room) => (
                   <div className="vtl-room" key={`head-${room.roomId}`}>
                     {room.name}
                   </div>
                 ))}
+                <TimeColumn />
                 {frame.rooms.map((room) => {
                   const bookings = room.status === "occupied" ? room.bookings : [];
                   return (
@@ -1127,7 +1129,6 @@ export function ScheduleScreen({ api, today: serverToday, now, date }: Props) {
                 {frame.date === today ? (
                   <div className="now-line" style={{ top: `${clampedPercent(minute)}%` }} />
                 ) : null}
-                  </div>
                 </div>
               </div>
               <ul className="legend">
@@ -1266,6 +1267,8 @@ export function ScheduleScreen({ api, today: serverToday, now, date }: Props) {
                   ))}
                 </div>
               ) : null}
+              {startHasSlots ? null : <p className="status">{copy.noStartSlots}</p>}
+              {endHasSlots ? null : <p className="status">{copy.noEndSlots}</p>}
               {checked.ok ? <p className="status">{freePhrase(draft.start, draft.end)}</p> : null}
               {fieldHint ? (
                 <p className="alert" role="alert">
