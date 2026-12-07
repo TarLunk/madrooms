@@ -1,4 +1,4 @@
-import type { Reason } from "../../domain/booking";
+import type { EmployeeId, Reason, RoomId } from "../../domain/booking";
 
 export type Booking = {
   id: string;
@@ -6,6 +6,8 @@ export type Booking = {
   start: string;
   end: string;
   title?: string;
+  roomId?: RoomId;
+  ownerId?: EmployeeId;
 };
 
 export type BookingWrite = {
@@ -13,6 +15,7 @@ export type BookingWrite = {
   start: string;
   end: string;
   title?: string;
+  roomId?: RoomId;
 };
 
 export type ApiFailure =

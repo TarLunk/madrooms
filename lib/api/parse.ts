@@ -1,4 +1,4 @@
-import { isRealDate, normalizeTitle, parseTime } from "../../domain/booking";
+import { isRealDate, isRoomId, normalizeTitle, parseTime } from "../../domain/booking";
 import type { ApiFailure, Booking, BookingWrite } from "./client";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -18,9 +18,17 @@ export function parseBookingWrite(value: unknown): BookingWrite | null {
   if (typeof value.end !== "string" || parseTime(value.end) === null) return null;
   const title = readTitle(value.title);
   if (title === null) return null;
-  return title === undefined
-    ? { date: value.date, start: value.start, end: value.end }
-    : { date: value.date, start: value.start, end: value.end, title };
+  if (value.roomId !== undefined && (typeof value.roomId !== "string" || !isRoomId(value.roomId))) {
+    return null;
+  }
+  const roomId = typeof value.roomId === "string" && isRoomId(value.roomId) ? value.roomId : undefined;
+  return {
+    date: value.date,
+    start: value.start,
+    end: value.end,
+    ...(title === undefined ? {} : { title }),
+    ...(roomId === undefined ? {} : { roomId }),
+  };
 }
 
 export function parseBooking(value: unknown): Booking | null {
@@ -28,7 +36,14 @@ export function parseBooking(value: unknown): Booking | null {
   if (typeof value.id !== "string" || value.id.length === 0) return null;
   const written = parseBookingWrite(value);
   if (!written) return null;
-  return written.title === undefined ? { id: value.id, ...written } : { id: value.id, ...written };
+  if (value.ownerId !== undefined && value.ownerId !== "self" && value.ownerId !== "other") {
+    return null;
+  }
+  return {
+    id: value.id,
+    ...written,
+    ...(value.ownerId === "self" || value.ownerId === "other" ? { ownerId: value.ownerId } : {}),
+  };
 }
 
 export function parseBookings(value: unknown): Booking[] | null {

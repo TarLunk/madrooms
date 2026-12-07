@@ -131,7 +131,6 @@ function editingId(window: WindowView): string | null {
   return window.status === "edit" ? window.bookingId : null;
 }
 
-type KnownRoom = { roomId: RoomId };
 type DayList = { date: string; bookings: Booking[] };
 
 function occupancyOf(
@@ -139,19 +138,15 @@ function occupancyOf(
   viewDate: string,
   schedule: ScheduleView,
   extra: DayList | null,
-  known: Record<string, KnownRoom>,
 ): Booking[] | null {
   if (draft.date === viewDate) {
     if (schedule.status !== "ready" || schedule.date !== viewDate) return null;
     const row = schedule.rooms.find((room) => room.roomId === draft.roomId);
-    const inRoom = !row || row.status === "empty" ? [] : row.bookings;
-    return [...inRoom, ...schedule.loose];
+    if (!row || row.status === "empty") return [];
+    return row.bookings;
   }
   if (!extra || extra.date !== draft.date) return null;
-  return extra.bookings.filter((booking) => {
-    const place = known[booking.id];
-    return !place || place.roomId === draft.roomId;
-  });
+  return extra.bookings.filter((booking) => booking.roomId === draft.roomId);
 }
 
 function overlapsList(
@@ -175,7 +170,7 @@ function findBooking(schedule: ScheduleView, id: string): ShownBooking | null {
     const found = room.bookings.find((item) => item.id === id);
     if (found) return found;
   }
-  return schedule.loose.find((item) => item.id === id) ?? null;
+  return null;
 }
 
 function roomChoices(schedule: ScheduleView): { id: RoomId; name: string }[] {
@@ -183,24 +178,15 @@ function roomChoices(schedule: ScheduleView): { id: RoomId; name: string }[] {
   return schedule.rooms.map((room) => ({ id: room.roomId, name: room.name }));
 }
 
-function placeBookings(
-  bookings: Booking[],
-  known: Record<string, KnownRoom>,
-): {
+function placeBookings(bookings: Booking[]): {
   rooms: { id: RoomId; name: string; bookings: ShownBooking[] }[];
-  loose: ShownBooking[];
 } {
   const grouped = new Map<RoomId, ShownBooking[]>(
     FALLBACK_ROOMS.map((room) => [room.id, []]),
   );
-  const loose: ShownBooking[] = [];
   for (const booking of bookings) {
-    const place = known[booking.id];
-    if (!place) {
-      loose.push({ ...booking, own: false });
-      continue;
-    }
-    grouped.get(place.roomId)?.push({ ...booking, own: true });
+    if (!booking.roomId) continue;
+    grouped.get(booking.roomId)?.push({ ...booking, own: booking.ownerId === "self" });
   }
   return {
     rooms: FALLBACK_ROOMS.map((room) => ({
@@ -210,7 +196,6 @@ function placeBookings(
         left.start.localeCompare(right.start),
       ),
     })),
-    loose: loose.sort((left, right) => left.start.localeCompare(right.start)),
   };
 }
 
@@ -510,9 +495,9 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
     end: string;
     roomId: RoomId;
   } | null>(null);
-  const [known, setKnown] = useState<Record<string, KnownRoom>>({});
   const [sideOpen, setSideOpen] = useState(false);
   const [roomOpen, setRoomOpen] = useState(false);
+  const [roomPlace, setRoomPlace] = useState<MenuPlace | null>(null);
   const [model, setModel] = useState<ScreenModel>(() =>
     initialModel({ roomId: "alpha", date, start: "", end: "", title: "" }),
   );
@@ -526,6 +511,8 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
   const shownDelete = pendingDelete ?? deleteRef.current;
   const keepRef = useRef<HTMLButtonElement>(null);
   const roomMenuRef = useRef<HTMLDivElement>(null);
+  const roomButtonRef = useRef<HTMLButtonElement>(null);
+  const roomListRef = useRef<HTMLUListElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const busyRef = useRef(false);
   const extraSeq = useRef(0);
@@ -543,10 +530,29 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
     if (model.window.status === "closed") setRoomOpen(false);
   }, [model.window.status]);
 
+  useLayoutEffect(() => {
+    if (!roomOpen) return;
+    function update() {
+      const anchor = roomButtonRef.current?.getBoundingClientRect();
+      const panel = roomListRef.current?.getBoundingClientRect();
+      if (!anchor || !panel) return;
+      setRoomPlace(placeTimeMenu(anchor, panel.height));
+    }
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [roomOpen]);
+
   useEffect(() => {
     if (!roomOpen) return;
     function onPointer(event: PointerEvent) {
-      if (!roomMenuRef.current?.contains(event.target as Node)) setRoomOpen(false);
+      const target = event.target as Node;
+      if (roomMenuRef.current?.contains(target) || roomListRef.current?.contains(target)) return;
+      setRoomOpen(false);
     }
     document.addEventListener("pointerdown", onPointer);
     return () => document.removeEventListener("pointerdown", onPointer);
@@ -570,20 +576,19 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
         );
         return;
       }
-      const placed = placeBookings(result.value, known);
+      const placed = placeBookings(result.value);
       setModel((current) =>
         reduce(current, {
           type: "loaded",
           date: viewDate,
           rooms: placed.rooms,
-          loose: placed.loose,
         }),
       );
     });
     return () => {
       cancelled = true;
     };
-  }, [api, viewDate, loadId, known]);
+  }, [api, viewDate, loadId]);
 
   useEffect(() => {
     if (confirmSheet.rendered && !confirmSheet.closing) {
@@ -626,7 +631,7 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
 
   const draft = model.draft;
   const ignoreId = editingId(model.window);
-  const occupancy = occupancyOf(draft, viewDate, model.schedule, extra, known);
+  const occupancy = occupancyOf(draft, viewDate, model.schedule, extra);
   const checked = checkInterval(
     draft,
     clock,
@@ -677,7 +682,7 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
       type: "open-edit",
       bookingId: booking.id,
       draft: {
-        roomId: known[booking.id]?.roomId ?? draft.roomId,
+        roomId: booking.roomId ?? draft.roomId,
         date: booking.date,
         start: booking.start,
         end: booking.end,
@@ -695,8 +700,8 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
   }
 
   function commitDraft(next: Draft) {
-    const list = occupancyOf(next, viewDate, model.schedule, extra, known);
-    const previous = occupancyOf(draft, viewDate, model.schedule, extra, known);
+    const list = occupancyOf(next, viewDate, model.schedule, extra);
+    const previous = occupancyOf(draft, viewDate, model.schedule, extra);
     if (overlapsList(next, list, ignoreId) && !overlapsList(draft, previous, ignoreId)) {
       if (next.roomId !== draft.roomId) {
         dispatch({ type: "draft", draft: { ...next, start: "", end: "" } });
@@ -709,8 +714,8 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
   function changeDate(date: string) {
     let next: Draft = { ...draft, date };
     if (isRealDate(date) && date === viewDate) {
-      const list = occupancyOf(next, viewDate, model.schedule, null, known);
-      const previous = occupancyOf(draft, viewDate, model.schedule, extra, known);
+      const list = occupancyOf(next, viewDate, model.schedule, null);
+      const previous = occupancyOf(draft, viewDate, model.schedule, extra);
       if (overlapsList(next, list, ignoreId) && !overlapsList(draft, previous, ignoreId)) {
         next = { ...next, start: "", end: "" };
       }
@@ -724,10 +729,7 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
       setExtra({ date, bookings: result.value });
       setModel((current) => {
         if (current.draft.date !== date || current.submit.status === "conflict") return current;
-        const list = result.value.filter((booking) => {
-          const place = known[booking.id];
-          return !place || place.roomId === current.draft.roomId;
-        });
+        const list = result.value.filter((booking) => booking.roomId === current.draft.roomId);
         const currentIgnore = editingId(current.window);
         if (!overlapsList(current.draft, list, currentIgnore)) return current;
         return reduce(current, {
@@ -750,6 +752,7 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
     }
     const windowState = model.window;
     const input = {
+      roomId: draft.roomId,
       date: draft.date,
       start: draft.start,
       end: draft.end,
@@ -765,10 +768,6 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
           ? await api.updateBooking(windowState.bookingId, input)
           : await api.createBooking(input);
       if (result.ok) {
-        setKnown((current) => ({
-          ...current,
-          [result.value.id]: { roomId: draft.roomId },
-        }));
         const parts = parseDate(input.date);
         if (parts) setCursor({ year: parts.year, month: parts.month });
         setModel((current) => reduce(reduce(current, { type: "saved" }), { type: "load" }));
@@ -790,13 +789,12 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
         );
         const refreshed = await api.getBookings(timelineDate);
         if (refreshed.ok) {
-          const placed = placeBookings(refreshed.value, known);
+          const placed = placeBookings(refreshed.value);
           setModel((current) =>
             reduce(current, {
               type: "loaded",
               date: timelineDate,
               rooms: placed.rooms,
-              loose: placed.loose,
             }),
           );
         }
@@ -831,11 +829,6 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
         );
         return;
       }
-      setKnown((current) => {
-        const next = { ...current };
-        delete next[id];
-        return next;
-      });
       setPendingDelete(null);
       setModel((current) => reduce(reduce(current, { type: "saved" }), { type: "load" }));
       setLoadId((idValue) => idValue + 1);
@@ -971,11 +964,7 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
                     </p>
                     <p>{booking.title ?? copy.noTitle}</p>
                     <p>
-                      {frame.rooms.find(
-                        (room) =>
-                          room.status === "occupied" &&
-                          room.bookings.some((item) => item.id === booking.id),
-                      )?.name ?? copy.room}
+                      {choices.find((room) => room.id === booking.roomId)?.name ?? copy.room}
                     </p>
                   </li>
                 ))}
@@ -1066,7 +1055,23 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
                       ))}
                       {bookings.map((booking) => {
                         const style = spanStyle(booking.start, booking.end);
-                        if (!style || !booking.own) return null;
+                        if (!style) return null;
+                        const text = (
+                          <>
+                            <span>
+                              {booking.start}–{booking.end}
+                            </span>
+                            <span>{booking.title ?? copy.noTitle}</span>
+                            <span>{booking.own ? copy.mineMark : copy.others}</span>
+                          </>
+                        );
+                        if (!booking.own) {
+                          return (
+                            <div key={booking.id} className="block block-busy" style={style}>
+                              {text}
+                            </div>
+                          );
+                        }
                         return (
                           <button
                             key={booking.id}
@@ -1075,33 +1080,13 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
                             style={style}
                             onClick={() => openOwn(booking)}
                           >
-                            <span>
-                              {booking.start}–{booking.end}
-                            </span>
-                            <span>{booking.title ?? copy.noTitle}</span>
-                            <span>{copy.mineMark}</span>
+                            {text}
                           </button>
                         );
                       })}
                     </div>
                   );
                 })}
-                {frame.loose.length > 0 ? (
-                  <div className="vtl-loose">
-                    {frame.loose.map((booking) => {
-                      const style = spanStyle(booking.start, booking.end);
-                      if (!style) return null;
-                      return (
-                        <div key={booking.id} className="block block-busy" style={style}>
-                          <span>
-                            {booking.start}–{booking.end}
-                          </span>
-                          <span>{booking.title ?? copy.noTitle}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : null}
                 {frame.date === today ? (
                   <div className="now-line" style={{ top: `${clampedPercent(minute)}%` }} />
                 ) : null}
@@ -1147,6 +1132,7 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
                 {copy.room}
                 <div className="room-menu" ref={roomMenuRef}>
                   <button
+                    ref={roomButtonRef}
                     type="button"
                     className="room-menu-value"
                     aria-expanded={roomOpen}
@@ -1158,26 +1144,39 @@ export function ScheduleScreen({ api, today, now, date }: Props) {
                     </span>
                     <ChevronIcon />
                   </button>
-                  {roomOpen ? (
-                    <ul className="room-menu-list" role="listbox" aria-label={copy.room}>
-                      {choices.map((room) => (
-                        <li key={room.id}>
-                          <button
-                            type="button"
-                            className="room-menu-option"
-                            role="option"
-                            aria-selected={room.id === draft.roomId}
-                            onClick={() => {
-                              commitDraft({ ...draft, roomId: room.id });
-                              setRoomOpen(false);
-                            }}
-                          >
-                            {room.name}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
+                  {roomOpen
+                    ? createPortal(
+                        <ul
+                          ref={roomListRef}
+                          className="room-menu-list"
+                          role="listbox"
+                          aria-label={copy.room}
+                          style={
+                            roomPlace
+                              ? { top: roomPlace.top, left: roomPlace.left, width: roomPlace.width }
+                              : { top: 0, left: 0, visibility: "hidden" }
+                          }
+                        >
+                          {choices.map((room) => (
+                            <li key={room.id}>
+                              <button
+                                type="button"
+                                className="room-menu-option"
+                                role="option"
+                                aria-selected={room.id === draft.roomId}
+                                onClick={() => {
+                                  commitDraft({ ...draft, roomId: room.id });
+                                  setRoomOpen(false);
+                                }}
+                              >
+                                {room.name}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>,
+                        document.body,
+                      )
+                    : null}
                 </div>
               </div>
               <label className="field">

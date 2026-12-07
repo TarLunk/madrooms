@@ -36,7 +36,6 @@ test("ready keeps both rooms when one row is empty", () => {
     type: "loaded",
     date: draft.date,
     rooms,
-    loose: [],
   });
   assert.equal(ready.schedule.status, "ready");
   if (ready.schedule.status !== "ready") return;
@@ -60,10 +59,9 @@ test("an empty mine section is not a load error", () => {
     type: "loaded",
     date: draft.date,
     rooms: [
-      { id: "alpha", name: "Альфа", bookings: [] },
+      { id: "alpha", name: "Альфа", bookings: [other] },
       { id: "beta", name: "Бета", bookings: [] },
     ],
-    loose: [other],
   });
   assert.equal(ready.schedule.status, "ready");
   if (ready.schedule.status !== "ready") return;

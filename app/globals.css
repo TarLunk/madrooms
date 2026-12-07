@@ -533,6 +533,8 @@ body {
 }
 
 .room-menu-list {
+  position: fixed;
+  z-index: 7;
   margin: 0;
   padding: var(--space-8);
   list-style: none;
@@ -766,14 +768,6 @@ body {
   top: 0;
   z-index: 0;
   background: var(--color-canvas);
-  pointer-events: none;
-}
-
-.vtl-loose {
-  grid-column: 1 / -1;
-  grid-row: 2;
-  position: relative;
-  z-index: 2;
   pointer-events: none;
 }
 

@@ -27,10 +27,12 @@ type Booking = {
   start: string; // HH:mm
   end: string; // HH:mm
   title?: string;
+  roomId?: "alpha" | "beta" | "gamma" | "delta";
+  ownerId?: "self" | "other";
 };
 ```
 
-`GET` возвращает брони этой даты. `POST` и `PATCH` принимают `Booking` без `id`. `DELETE` удаляет бронь `:id`.
+`GET` возвращает брони этой даты. У брони с комнатой в ответе есть `roomId` и `ownerId`: шкала кладёт блок в колонку комнаты и открывает только `self`. `POST` и `PATCH` принимают `Booking` без `id` и с `roomId` выбранной комнаты. `DELETE` удаляет бронь `:id`.
 
 `title` на входе: отсутствует, `null`, `""` и строка из пробелов не сохраняются. Иная строка хранится со снятыми крайними пробелами.
 

@@ -23,7 +23,8 @@ test("lists only the requested date and keeps owner and room inside the store", 
   if (!today.ok || !tomorrow.ok) return;
   assert.equal(today.value.length, 1);
   assert.equal(today.value[0]?.title, "Чужая встреча");
-  assert.equal("roomId" in today.value[0], false);
+  assert.equal(today.value[0]?.roomId, "alpha");
+  assert.equal(today.value[0]?.ownerId, "other");
   assert.equal(tomorrow.value[0]?.start, "12:00");
   assert.equal(storedFacts("seed-other")?.ownerId, "other");
   assert.equal(storedFacts("seed-self")?.ownerId, "self");

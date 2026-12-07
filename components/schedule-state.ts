@@ -32,7 +32,6 @@ export type ScheduleView =
       status: "ready";
       date: string;
       rooms: RoomRow[];
-      loose: ShownBooking[];
       mine: MineView;
     };
 
@@ -56,7 +55,7 @@ export type ScreenModel = {
 
 export type ScreenEvent =
   | { type: "load" }
-  | { type: "loaded"; date: string; rooms: RoomSource[]; loose: ShownBooking[] }
+  | { type: "loaded"; date: string; rooms: RoomSource[] }
   | { type: "load-failed"; message: string }
   | { type: "submit" }
   | { type: "conflict"; roomName: string; start: string; end: string }
@@ -122,7 +121,6 @@ export function reduce(model: ScreenModel, event: ScreenEvent): ScreenModel {
           status: "ready",
           date: event.date,
           rooms: roomRows(event.rooms),
-          loose: event.loose,
           mine: mineView(event.rooms),
         },
       };

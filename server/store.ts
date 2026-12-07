@@ -70,7 +70,9 @@ function publish(booking: Stored): Booking {
     date: booking.date,
     start: booking.start,
     end: booking.end,
+    ownerId: booking.ownerId,
   };
+  if (booking.roomId) published.roomId = booking.roomId;
   if (booking.title) published.title = booking.title;
   return published;
 }
@@ -148,11 +150,12 @@ export function listBookings(date: string): ApiResult<Booking[]> {
 }
 
 export function createBooking(input: BookingWrite, roomId?: RoomId): ApiResult<Booking> {
-  const checked = accept(input, roomId ?? null);
+  const storedRoom = input.roomId ?? roomId ?? null;
+  const checked = accept(input, storedRoom);
   if (!checked.ok) return checked;
   const booking: Stored = {
     id: `b${nextId++}`,
-    roomId: roomId ?? null,
+    roomId: storedRoom,
     ownerId: "self",
     date: input.date,
     start: input.start,
@@ -167,10 +170,12 @@ export function updateBooking(id: string, input: BookingWrite): ApiResult<Bookin
   const current = bookings.find((booking) => booking.id === id);
   if (!current) return { ok: false, error: { code: "not_found" } };
   if (current.ownerId !== "self") return { ok: false, error: { code: "forbidden" } };
-  const checked = accept(input, current.roomId, id);
+  const storedRoom = input.roomId ?? current.roomId;
+  const checked = accept(input, storedRoom, id);
   if (!checked.ok) return checked;
   const booking: Stored = {
     ...current,
+    roomId: storedRoom,
     date: input.date,
     start: input.start,
     end: input.end,

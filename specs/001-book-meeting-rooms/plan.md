@@ -26,10 +26,12 @@ type Booking = {
   start: string; // HH:mm
   end: string; // HH:mm
   title?: string;
+  roomId?: "alpha" | "beta" | "gamma" | "delta";
+  ownerId?: "self" | "other";
 };
 ```
 
-`id` назначает сервер. В теле `POST` и `PATCH` его нет. `title` необязателен. Пустая строка и строка из пробелов не сохраняются как название.
+`id` назначает сервер. В теле `POST` и `PATCH` его нет. `title` необязателен. Пустая строка и строка из пробелов не сохраняются как название. `roomId` и `ownerId` нужны шкале: без комнаты блок некуда поставить, без владельца своя бронь не открывается. `POST` и `PATCH` принимают `roomId` выбранной комнаты.
 
 ## Technical Context
 
